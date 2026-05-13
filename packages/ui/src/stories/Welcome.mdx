@@ -1,0 +1,50 @@
+import { Meta } from '@storybook/blocks';
+
+<Meta title="Welcome" />
+
+# Yadron Design System
+
+Welcome to the `@yadron/ui` Storybook. This workbench is the source of
+truth for every primitive, token, and composite component consumed by
+`apps/web` (design §6).
+
+## Three-layer token model (design §6.8)
+
+1. **Global tokens** — raw palette and scale values. _Examples:_
+   `--color-primary-500`, `--space-4`, `--radius-md`, `--font-size-base`.
+2. **Alias tokens** — semantic roles, theme-aware. _Examples:_
+   `--color-surface-base`, `--color-text-primary`, `--color-focus-ring`.
+3. **Component tokens** — per-component overrides composed from alias
+   tokens. _Examples:_ `--button-primary-bg`, `--input-border`.
+
+Components never reach past layer 3; reaching into globals is a lint
+error (see `pnpm lint:tokens`).
+
+## Brand anchor
+
+`--color-primary-500` is **Yadron Persimmon** — the single hex literal
+allowed outside `packages/ui/src/tokens/`. Everything else (buttons,
+focus rings, surfaces) flows through alias and component tokens.
+
+## Theme toggle
+
+Use the **Theme** toolbar control in the top bar to flip between light
+and dark. The toggle sets `data-theme` on `<html>`, and alias tokens
+re-resolve automatically — no story-level wiring required.
+
+## Accessibility
+
+The `@storybook/addon-a11y` panel runs `axe-core` against every story.
+Any violation reported there must be fixed before merging; design §6
+treats a11y regressions the same as failing tests.
+
+## What ships where
+
+| Folder                     | Contents                                        |
+| -------------------------- | ----------------------------------------------- |
+| `src/tokens/`              | CSS custom properties + typed constants         |
+| `src/components/`          | MVP components (Button, Input, Card, …)         |
+| `src/primitives/`          | Headless Reka-UI wrappers                       |
+| `src/icons/`               | Lucide icon wrappers (`Icon.vue`)               |
+
+Component stories land in tasks 11.5 – 11.34 (see `tasks.md`).

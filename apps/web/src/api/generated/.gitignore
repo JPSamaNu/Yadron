@@ -1,0 +1,13 @@
+# Generated OpenAPI client (task 10.6).
+#
+# The contents of this folder are produced by
+# `pnpm generate:client` (see `apps/web/scripts/generate-openapi-client.mjs`)
+# and must never be committed — each developer regenerates from the
+# live backend schema after pulling.
+#
+# The README.md is checked in so the folder always exists and the
+# workflow is discoverable without running the generator.
+
+*
+!.gitignore
+!README.md

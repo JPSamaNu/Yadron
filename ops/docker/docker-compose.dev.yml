@@ -1,0 +1,51 @@
+# Local development stack for the Yadron API.
+#
+# Design refs: §1.4 (PostgreSQL 16), §1.5 (ltree / pg_trgm / citext), §1.14
+# (Redis-backed BullMQ), §1.13 (Fly.io-adjacent deploy target).
+#
+# Usage:
+#   docker compose -f ops/docker/docker-compose.dev.yml up -d
+#
+# Services:
+#   - postgres (16-alpine) with the extensions the Prisma schema declares.
+#   - redis (7-alpine) used by BullMQ + the permission cache.
+#
+# The MinIO / Mailhog services land in later tasks (5.3 storage, 5.5 mailer).
+
+name: yadron-dev
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: yadron-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: yadron
+      POSTGRES_PASSWORD: yadron
+      POSTGRES_DB: yadron
+    ports:
+      - "5432:5432"
+    volumes:
+      - yadron-postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U yadron -d yadron"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: yadron-redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    command: ["redis-server", "--save", "60", "1", "--loglevel", "warning"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  yadron-postgres-data:
+    name: yadron-postgres-data

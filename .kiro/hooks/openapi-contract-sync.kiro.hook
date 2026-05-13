@@ -1,0 +1,17 @@
+{
+  "enabled": true,
+  "name": "OpenAPI Contract Sync",
+  "description": "When controller or DTO files are edited, check that the OpenAPI contract stays in sync by verifying the generated client would not drift.",
+  "version": "1",
+  "when": {
+    "type": "fileEdited",
+    "patterns": [
+      "apps/api/src/**/controllers/*.ts",
+      "apps/api/src/**/dto/*.ts"
+    ]
+  },
+  "then": {
+    "type": "askAgent",
+    "prompt": "A controller or DTO file was modified. Remind the developer to regenerate the OpenAPI client if the endpoint signature, request body, or response shape changed. Check if @ApiOperation, @ApiResponse decorators are present on the modified endpoints."
+  }
+}

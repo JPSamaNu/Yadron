@@ -1,0 +1,18 @@
+/**
+ * Yadron — web font self-hosting (task 11.6, design §6.3).
+ *
+ * Inter (sans) and JetBrains Mono (mono) are SELF-HOSTED via Fontsource.
+ * Fontsource ships the .woff2 subsets inside the npm package itself, so
+ * bundlers (Vite/Storybook/Rspack) emit them as hashed local assets.
+ *
+ * Hard rule: no `fonts.googleapis.com` / `fonts.gstatic.com` / `<link>`
+ * references anywhere in the repo. This file is the single import surface
+ * for typography assets and cascade-loads from `index.css`.
+ *
+ * Variable packages cover every weight (100–900) in a single file each,
+ * which matches our usage in `--font-weight-{regular,medium,semibold,bold}`
+ * without shipping per-weight network requests.
+ */
+
+@import '@fontsource-variable/inter/wght.css';
+@import '@fontsource-variable/jetbrains-mono/wght.css';

@@ -1,0 +1,5 @@
+# SPA fallback — all routes serve index.html so Vue Router handles client-side routing.
+# Cloudflare Pages processes this file for redirect/rewrite rules.
+# https://developers.cloudflare.com/pages/configuration/redirects/
+
+/* /index.html 200

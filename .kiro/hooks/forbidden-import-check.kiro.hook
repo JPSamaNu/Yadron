@@ -1,0 +1,16 @@
+{
+  "enabled": true,
+  "name": "Forbidden import check",
+  "description": "When an import from another module's internal file is detected, flag it and suggest using the module's index.ts.",
+  "version": "1",
+  "when": {
+    "type": "fileEdited",
+    "patterns": [
+      "apps/api/src/modules/**/*.ts"
+    ]
+  },
+  "then": {
+    "type": "askAgent",
+    "prompt": "Verify no imports reach into another module's internals (e.g. `@/modules/auth/services/x` is forbidden, must use `@/modules/auth`). Also check no `process.env` reads outside `infra/config/env.ts`. See .kiro/steering/code-conventions.md."
+  }
+}

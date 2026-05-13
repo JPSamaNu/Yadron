@@ -1,0 +1,16 @@
+{
+  "enabled": true,
+  "name": "i18n Key Extraction",
+  "description": "When Vue template files are edited, check for new user-facing strings that may need i18n keys added to the locale files.",
+  "version": "1",
+  "when": {
+    "type": "fileEdited",
+    "patterns": [
+      "apps/web/src/**/*.vue"
+    ]
+  },
+  "then": {
+    "type": "askAgent",
+    "prompt": "A Vue file was modified. Check if any new hardcoded user-facing strings were introduced in the template. If so, suggest extracting them to i18n keys in apps/web/src/locales/es-MX.json and en-US.json. Strings inside {{ t('...') }} are already handled."
+  }
+}

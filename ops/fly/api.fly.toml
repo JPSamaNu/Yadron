@@ -1,0 +1,55 @@
+# Fly.io configuration for the Yadron API service.
+#
+# Design refs: §1.13 (Fly.io MVP deploy target), §1.3 (NestJS + Fastify on port 3000)
+# Requirements: 23.7 (secure deployment), 28.5 (infrastructure)
+#
+# Deploy:
+#   fly deploy --config ops/fly/api.fly.toml
+
+app = "yadron-api"
+primary_region = "qro"
+
+[build]
+  dockerfile = "ops/docker/Dockerfile"
+  [build.args]
+    TARGET = "api"
+
+[env]
+  NODE_ENV = "production"
+  PORT = "3000"
+
+[http_service]
+  internal_port = 3000
+  force_https = true
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 1
+  processes = ["app"]
+
+  [http_service.concurrency]
+    type = "requests"
+    hard_limit = 250
+    soft_limit = 200
+
+[[http_service.checks]]
+  grace_period = "10s"
+  interval = "15s"
+  method = "GET"
+  path = "/healthz"
+  timeout = "5s"
+
+[[vm]]
+  memory = "256mb"
+  cpu_kind = "shared"
+  cpus = 1
+
+[processes]
+  app = "node dist/main.js"
+
+[[statics]]
+  guest_path = "/app/public"
+  url_prefix = "/public"
+
+[metrics]
+  port = 9091
+  path = "/metrics"

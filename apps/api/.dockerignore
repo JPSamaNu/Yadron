@@ -1,0 +1,38 @@
+# Dependencies (installed fresh in container)
+node_modules/
+.pnpm-store/
+
+# Build output (rebuilt in container)
+dist/
+
+# Test and coverage
+coverage/
+*.lcov
+
+# Environment files (secrets injected at runtime)
+.env
+.env.*
+!.env.example
+
+# IDE / editor
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Turborepo cache
+.turbo/
+
+# Git
+.git/
+.gitignore
+
+# Logs
+*.log
+
+# TypeScript build info
+*.tsbuildinfo

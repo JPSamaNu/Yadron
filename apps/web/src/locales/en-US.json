@@ -1,0 +1,169 @@
+{
+  "common": {
+    "actions": {
+      "save": "Save",
+      "cancel": "Cancel",
+      "delete": "Delete",
+      "confirm": "Confirm",
+      "back": "[en-US] Regresar",
+      "continue": "[en-US] Continuar",
+      "close": "[en-US] Cerrar",
+      "edit": "[en-US] Editar",
+      "search": "[en-US] Buscar"
+    },
+    "status": {
+      "loading": "[en-US] Cargando…",
+      "saving": "[en-US] Guardando…",
+      "saved": "[en-US] Guardado",
+      "empty": "[en-US] Sin resultados"
+    },
+    "validation": {
+      "required": "[en-US] Este campo es obligatorio",
+      "email": "[en-US] Ingresa un correo válido",
+      "minLength": "[en-US] Mínimo {count} carácter | [en-US] Mínimo {count} caracteres",
+      "maxLength": "[en-US] Máximo {count} carácter | [en-US] Máximo {count} caracteres"
+    }
+  },
+  "navigation": {
+    "brand": "Yadron",
+    "dashboard": "[en-US] Panel",
+    "quotes": "[en-US] Cotizaciones",
+    "shipments": "[en-US] Envíos",
+    "userMenu": "[en-US] Menú de usuario",
+    "openSidebar": "[en-US] Abrir menú lateral",
+    "closeSidebar": "[en-US] Cerrar menú lateral",
+    "account": "[en-US] Mi cuenta",
+    "logout": "[en-US] Cerrar sesión"
+  },
+  "auth": {
+    "brand": "Yadron",
+    "login": {
+      "title": "[en-US] Inicia sesión",
+      "subtitle": "[en-US] Accede a tu cuenta de Yadron",
+      "emailLabel": "[en-US] Correo electrónico",
+      "emailPlaceholder": "[en-US] tu{'@'}correo.com",
+      "passwordLabel": "[en-US] Contraseña",
+      "submit": "[en-US] Ingresar",
+      "submitting": "[en-US] Ingresando…",
+      "forgotPassword": "[en-US] ¿Olvidaste tu contraseña?",
+      "noAccount": "[en-US] ¿No tienes cuenta?",
+      "signUp": "[en-US] Regístrate",
+      "mfaTitle": "[en-US] Verificación en dos pasos",
+      "mfaHint": "[en-US] Ingresa el código de 6 dígitos de tu aplicación de autenticación.",
+      "mfaCodeLabel": "[en-US] Código",
+      "errors": {
+        "invalidCredentials": "[en-US] Correo o contraseña incorrectos",
+        "accountLocked": "[en-US] Tu cuenta está bloqueada. Contacta a soporte.",
+        "mfaRequired": "[en-US] Se requiere un código de verificación",
+        "mfaInvalid": "[en-US] El código no es válido o ya expiró",
+        "emailNotVerified": "[en-US] Confirma tu correo antes de iniciar sesión",
+        "default": "[en-US] No pudimos iniciar sesión. Intenta nuevamente."
+      }
+    },
+    "register": {
+      "title": "[en-US] Crea tu cuenta",
+      "subtitle": "[en-US] Comienza a cotizar y enviar con Yadron",
+      "companyLabel": "[en-US] Razón social",
+      "companyPlaceholder": "[en-US] Mi empresa S.A. de C.V.",
+      "displayNameLabel": "[en-US] Nombre para mostrar",
+      "displayNamePlaceholder": "[en-US] Logística Norte",
+      "emailLabel": "[en-US] Correo electrónico",
+      "passwordLabel": "[en-US] Contraseña",
+      "passwordHint": "[en-US] Mínimo 8 caracteres.",
+      "passwordConfirmLabel": "[en-US] Confirmar contraseña",
+      "countryLabel": "[en-US] País",
+      "countryOptions": {
+        "MX": "[en-US] México",
+        "US": "[en-US] Estados Unidos"
+      },
+      "termsAccept": "[en-US] Acepto los términos y condiciones",
+      "submit": "[en-US] Crear cuenta",
+      "submitting": "[en-US] Creando cuenta…",
+      "haveAccount": "[en-US] ¿Ya tienes cuenta?",
+      "signIn": "[en-US] Inicia sesión",
+      "checkEmail": {
+        "title": "[en-US] Revisa tu correo",
+        "message": "[en-US] Enviamos un enlace de confirmación a {email}. Abre el correo para verificar tu cuenta.",
+        "backToLogin": "[en-US] Regresar a inicio de sesión"
+      },
+      "alreadyRegistered": {
+        "title": "[en-US] Ya tienes una cuenta",
+        "message": "[en-US] El correo {email} ya está registrado. Inicia sesión para continuar.",
+        "loginLink": "[en-US] Iniciar sesión"
+      },
+      "errors": {
+        "emailInUse": "[en-US] Ese correo ya está registrado",
+        "weakPassword": "[en-US] La contraseña no cumple con los requisitos mínimos",
+        "invalidEmail": "[en-US] Ingresa un correo válido",
+        "passwordTooShort": "[en-US] La contraseña debe tener al menos 8 caracteres",
+        "passwordMismatch": "[en-US] Las contraseñas no coinciden",
+        "displayNameRequired": "[en-US] Ingresa un nombre para mostrar",
+        "default": "[en-US] No pudimos crear la cuenta. Intenta nuevamente."
+      }
+    },
+    "forgotPassword": {
+      "title": "[en-US] Restablecer contraseña",
+      "subtitle": "[en-US] Te enviaremos un enlace para crear una nueva contraseña.",
+      "emailLabel": "[en-US] Correo electrónico",
+      "submit": "[en-US] Enviar enlace",
+      "backToLogin": "[en-US] Regresar a inicio de sesión",
+      "sent": "[en-US] Revisa tu bandeja de entrada. Si el correo existe, recibirás instrucciones en breve."
+    },
+    "resetPassword": {
+      "title": "[en-US] Crea una nueva contraseña",
+      "subtitle": "[en-US] Elige una contraseña segura que no hayas usado antes.",
+      "passwordLabel": "[en-US] Nueva contraseña",
+      "confirmLabel": "[en-US] Confirmar contraseña",
+      "submit": "[en-US] Guardar contraseña",
+      "success": "[en-US] Tu contraseña fue actualizada. Ya puedes iniciar sesión.",
+      "errors": {
+        "tokenInvalid": "[en-US] El enlace ya expiró o no es válido",
+        "mismatch": "[en-US] Las contraseñas no coinciden"
+      }
+    },
+    "verifyEmail": {
+      "title": "[en-US] Confirma tu correo",
+      "subtitle": "[en-US] Te enviamos un enlace de confirmación a {email}.",
+      "resend": "[en-US] Reenviar correo de confirmación",
+      "success": "[en-US] Tu correo fue confirmado. Ya puedes iniciar sesión.",
+      "errors": {
+        "tokenInvalid": "[en-US] El enlace de confirmación ya expiró o no es válido"
+      }
+    }
+  },
+  "errors": {
+    "codes": {
+      "AUTH_CSRF_MISMATCH": "[en-US] Tu sesión no pudo ser verificada. Recarga la página e intenta de nuevo.",
+      "AUTH_INVALID_CREDENTIALS": "[en-US] Correo o contraseña incorrectos.",
+      "AUTH_PERM_VERSION_STALE": "[en-US] Tus permisos cambiaron. Actualizando sesión…",
+      "AUTH_TOKEN_EXPIRED": "[en-US] Tu sesión expiró. Inicia sesión nuevamente.",
+      "AUTH_MFA_REQUIRED": "[en-US] Se requiere verificación en dos pasos.",
+      "PERMISSION_DENIED": "[en-US] No tienes permiso para realizar esta acción.",
+      "VALIDATION_FAILED": "[en-US] Los datos enviados no son válidos. Revisa el formulario.",
+      "RATE_LIMIT_EXCEEDED": "[en-US] Demasiadas solicitudes. Espera un momento e intenta de nuevo.",
+      "INTERNAL_ERROR": "[en-US] Ocurrió un error inesperado. Intenta más tarde.",
+      "ROLE_NOT_FOUND": "[en-US] El rol solicitado no existe.",
+      "ROLE_CODE_CONFLICT": "[en-US] Ya existe un rol con ese código.",
+      "ROLE_IN_USE": "[en-US] No se puede eliminar el rol porque tiene usuarios asignados.",
+      "ROLE_IS_SYSTEM": "[en-US] Los roles del sistema no pueden ser modificados.",
+      "USER_NOT_FOUND": "[en-US] El usuario solicitado no existe.",
+      "PERMISSION_CODE_UNKNOWN": "[en-US] Uno o más códigos de permiso no son válidos.",
+      "UNKNOWN": "[en-US] Ocurrió un error inesperado. Intenta de nuevo."
+    },
+    "forbidden": {
+      "title": "[en-US] Sin acceso",
+      "message": "[en-US] No tienes permiso para ver esta sección. Si crees que es un error, contacta a un administrador de tu cuenta.",
+      "backToDashboard": "[en-US] Regresar al panel"
+    },
+    "notFound": {
+      "title": "[en-US] Página no encontrada",
+      "message": "[en-US] La página que buscas no existe o fue movida.",
+      "backToDashboard": "[en-US] Regresar al panel"
+    },
+    "serverError": {
+      "title": "[en-US] Algo salió mal",
+      "message": "[en-US] Estamos trabajando para resolverlo. Intenta nuevamente en unos minutos.",
+      "retry": "[en-US] Reintentar"
+    }
+  }
+}

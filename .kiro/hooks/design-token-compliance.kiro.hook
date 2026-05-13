@@ -1,0 +1,19 @@
+{
+  "enabled": true,
+  "name": "Design token compliance",
+  "description": "When a Vue or CSS file is edited in apps/web/ or packages/ui/, run the design-token linter to flag any raw hex colors or raw px values.",
+  "version": "1",
+  "when": {
+    "type": "fileEdited",
+    "patterns": [
+      "apps/web/**/*.vue",
+      "packages/ui/**/*.vue",
+      "apps/web/**/*.css",
+      "packages/ui/**/*.css"
+    ]
+  },
+  "then": {
+    "type": "runCommand",
+    "command": "pnpm lint:tokens"
+  }
+}

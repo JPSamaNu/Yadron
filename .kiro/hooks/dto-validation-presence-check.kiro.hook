@@ -1,0 +1,16 @@
+{
+  "enabled": true,
+  "name": "DTO validation presence",
+  "description": "When a DTO file is edited, verify every field has class-validator decorators.",
+  "version": "1",
+  "when": {
+    "type": "fileEdited",
+    "patterns": [
+      "apps/api/src/**/dto/*.dto.ts"
+    ]
+  },
+  "then": {
+    "type": "askAgent",
+    "prompt": "Verify every field in this DTO has appropriate class-validator decorators (@IsString, @IsUUID, @IsNumber, @IsOptional, etc.). Missing decorators mean validation is skipped. See .kiro/steering/nestjs-standards.md."
+  }
+}

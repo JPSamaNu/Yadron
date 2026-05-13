@@ -1,0 +1,259 @@
+# Doppler project configuration for Yadron
+# https://docs.doppler.com/docs/project-config
+#
+# Project: yadron
+# Environments: dev, staging, production
+#
+# This file documents the Doppler project structure and secret catalog.
+# It is NOT consumed by Doppler CLI directly (Doppler uses its dashboard
+# as the source of truth), but serves as a reference for operators and
+# the AI agent to understand which secrets exist and where they flow.
+#
+# Design refs: §1.20 (secrets management), §8.1 (security-baseline.md)
+# Requirements: 23.6, 23.7, 23.8
+
+project: yadron
+
+environments:
+  - name: dev
+    description: Local development (docker-compose, Mailhog, MinIO)
+    branch: false
+  - name: staging
+    description: Fly.io staging app (yadron-api-staging)
+    branch: false
+  - name: production
+    description: Fly.io production app (yadron-api)
+    branch: false
+
+# Configs map Doppler configs to Fly apps.
+# Each config inherits from its environment root and can override per-app.
+configs:
+  dev:
+    - dev          # base dev config (used by `doppler run -- pnpm dev`)
+  staging:
+    - stg_api      # apps/api on Fly (yadron-api-staging)
+    - stg_worker   # BullMQ worker on Fly (yadron-worker-staging)
+  production:
+    - prd_api      # apps/api on Fly (yadron-api)
+    - prd_worker   # BullMQ worker on Fly (yadron-worker)
+
+# Secret catalog — documents every secret managed in Doppler.
+# The canonical schema lives in apps/api/src/infra/config/env.ts (zod-validated).
+# This catalog is for operator reference only.
+secrets:
+  # --- Core application ---
+  - key: NODE_ENV
+    description: Runtime environment (development | test | production)
+    required_in: [dev, staging, production]
+
+  - key: PORT
+    description: HTTP listen port
+    required_in: [dev, staging, production]
+    default: "3000"
+
+  - key: HOST
+    description: HTTP bind address
+    required_in: [dev, staging, production]
+    default: "0.0.0.0"
+
+  - key: LOG_LEVEL
+    description: Pino log level (fatal | error | warn | info | debug | trace)
+    required_in: [production]
+    default: "info"
+
+  - key: COOKIE_SECRET
+    description: "Cookie signing secret (≥32 chars in production)"
+    required_in: [staging, production]
+    sensitive: true
+
+  # --- Database ---
+  - key: DATABASE_URL
+    description: PostgreSQL connection string (via PgBouncer in prod)
+    required_in: [dev, staging, production]
+    sensitive: true
+
+  # --- Redis ---
+  - key: REDIS_URL
+    description: "Redis/Upstash connection URL (redis:// or rediss://)"
+    required_in: [dev, staging, production]
+    sensitive: true
+
+  - key: QUEUE_PREFIX
+    description: BullMQ key namespace prefix
+    required_in: [staging, production]
+    default: "bull"
+
+  # --- OpenTelemetry ---
+  - key: OTEL_ENABLED
+    description: Kill-switch for OTEL tracing
+    required_in: [staging, production]
+    default: "true"
+
+  - key: OTEL_SERVICE_NAME
+    description: OTEL service name resource attribute
+    required_in: [staging, production]
+    default: "yadron-api"
+
+  - key: OTEL_EXPORTER_OTLP_ENDPOINT
+    description: Grafana Cloud OTLP endpoint URL
+    required_in: [staging, production]
+    sensitive: true
+
+  - key: OTEL_EXPORTER_OTLP_HEADERS
+    description: "OTLP auth headers (key=value,key2=value2)"
+    required_in: [staging, production]
+    sensitive: true
+
+  # --- Sentry ---
+  - key: SENTRY_DSN
+    description: Sentry DSN (leave blank to disable)
+    required_in: [staging, production]
+    sensitive: true
+
+  - key: SENTRY_TRACES_SAMPLE_RATE
+    description: Sentry transaction sampling rate (0..1)
+    required_in: [production]
+    default: "0.1"
+
+  - key: SENTRY_ENVIRONMENT
+    description: Sentry environment tag
+    required_in: [staging, production]
+
+  # --- Auth / Argon2id ---
+  - key: AUTH_ARGON_MEMORY_KIB
+    description: "Argon2id memory cost in KiB (≥65536)"
+    required_in: [production]
+    default: "65536"
+
+  - key: AUTH_ARGON_TIME_COST
+    description: "Argon2id iteration count (≥3)"
+    required_in: [production]
+    default: "3"
+
+  - key: AUTH_ARGON_PARALLELISM
+    description: "Argon2id parallel lanes (≥1)"
+    required_in: [production]
+    default: "1"
+
+  # --- Auth / JWT ---
+  - key: AUTH_JWT_ISSUER
+    description: JWT issuer claim
+    required_in: [staging, production]
+    default: "yadron-api"
+
+  - key: AUTH_JWT_AUDIENCE
+    description: JWT audience claim
+    required_in: [staging, production]
+    default: "yadron-web"
+
+  - key: AUTH_JWT_ACCESS_TTL_SECONDS
+    description: Access token TTL in seconds
+    required_in: [production]
+    default: "900"
+
+  - key: AUTH_JWT_PRIVATE_KEY_PEM
+    description: Ed25519 private key (PKCS#8 PEM)
+    required_in: [staging, production]
+    sensitive: true
+
+  - key: AUTH_JWT_PUBLIC_KEY_PEM
+    description: Ed25519 public key (SPKI PEM)
+    required_in: [staging, production]
+    sensitive: true
+
+  # --- Auth / Refresh tokens ---
+  - key: AUTH_REFRESH_TTL_DAYS
+    description: Refresh token TTL in days
+    required_in: [production]
+    default: "30"
+
+  # --- Auth / Email verification ---
+  - key: AUTH_VERIFICATION_TOKEN_TTL_HOURS
+    description: Email verification token TTL in hours
+    required_in: [production]
+    default: "24"
+
+  # --- Auth / Password reset ---
+  - key: AUTH_PASSWORD_RESET_TOKEN_TTL_MINUTES
+    description: Password reset token TTL in minutes
+    required_in: [production]
+    default: "60"
+
+  - key: WEB_APP_BASE_URL
+    description: Public base URL for the SPA (used in email links)
+    required_in: [staging, production]
+
+  # --- Mailer ---
+  - key: MAIL_DRIVER
+    description: "Mail adapter (log | mailhog | postmark)"
+    required_in: [staging, production]
+
+  - key: MAIL_FROM
+    description: Default From address
+    required_in: [staging, production]
+    default: "no-reply@yadron.dev"
+
+  - key: MAIL_POSTMARK_TOKEN
+    description: Postmark server API token
+    required_in: [production]
+    sensitive: true
+
+  # --- Object storage / S3 ---
+  - key: S3_ENDPOINT
+    description: "S3-compatible endpoint (R2, MinIO). Unset = real AWS."
+    required_in: [staging, production]
+
+  - key: S3_REGION
+    description: S3 bucket region
+    required_in: [staging, production]
+
+  - key: S3_BUCKET
+    description: S3 bucket name
+    required_in: [staging, production]
+
+  - key: S3_ACCESS_KEY_ID
+    description: S3 access key
+    required_in: [staging, production]
+    sensitive: true
+
+  - key: S3_SECRET_ACCESS_KEY
+    description: S3 secret key
+    required_in: [staging, production]
+    sensitive: true
+
+  # --- Security headers ---
+  - key: CSP_DIRECTIVES
+    description: Custom Content-Security-Policy directives (optional override)
+    required_in: []
+
+  - key: HSTS_MAX_AGE_SECONDS
+    description: HSTS max-age in seconds
+    required_in: [production]
+    default: "63072000"
+
+  # --- Outbox drainer ---
+  - key: OUTBOX_DRAINER_ENABLED
+    description: Enable/disable the outbox drainer loop
+    required_in: [production]
+    default: "true"
+
+  - key: OUTBOX_DRAINER_INTERVAL_MS
+    description: Drainer poll interval in milliseconds
+    required_in: [production]
+    default: "2000"
+
+  - key: OUTBOX_DRAINER_BATCH_SIZE
+    description: Max rows per drainer cycle
+    required_in: [production]
+    default: "100"
+
+  # --- Outbound HTTP ---
+  - key: OUTBOUND_HTTP_DEFAULT_TIMEOUT_MS
+    description: Default outbound HTTP timeout in ms
+    required_in: [production]
+    default: "10000"
+
+  - key: OUTBOUND_HTTP_MAX_RETRIES
+    description: Default retry count for idempotent outbound requests
+    required_in: [production]
+    default: "3"

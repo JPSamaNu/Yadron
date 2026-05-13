@@ -1,0 +1,1646 @@
+// Prisma schema for the Yadron API (task 3.1 baseline).
+//
+// The models themselves land in later tasks (3.2 country/currency/locale,
+// 3.3 account + ltree, 3.4 users + refresh tokens, 3.5 permissions, 3.6
+// audit log, 3.7 outbox). This file ships the datasource + generator so
+// `pnpm prisma generate` succeeds against the checked-in schema and the
+// migration directory exists.
+//
+// Design refs: §1.4 (PostgreSQL 16), §1.5 (Prisma + raw SQL escape hatch),
+// §2.2 (shared DB multi-tenancy).
+
+generator client {
+  provider        = "prisma-client-js"
+  binaryTargets   = ["native"]
+  previewFeatures = ["postgresqlExtensions"]
+}
+
+datasource db {
+  provider   = "postgresql"
+  url        = env("DATABASE_URL")
+  extensions = [ltree, pg_trgm, citext]
+}
+
+// ---------------------------------------------------------------------------
+// Marker model so `prisma generate` produces a client at this phase.
+//
+// The real domain models land in tasks 3.2–3.7. `ReadinessMarker` is a
+// deliberate single-row placeholder used by the eventual `/readyz`
+// probe (task 2.x follow-up) to confirm that a round-trip read against
+// Postgres succeeds. Keeping it here means `PrismaClient` exposes a
+// typed surface today and the probe hookup later is a one-liner.
+// ---------------------------------------------------------------------------
+model ReadinessMarker {
+  id        Int      @id @default(autoincrement())
+  checkedAt DateTime @default(now()) @map("checked_at")
+
+  @@map("readiness_marker")
+}
+
+// ---------------------------------------------------------------------------
+// Internationalization catalogs (task 3.2, design §2.1, §1.17).
+//
+// Requirement 27.4 — `Country`, `Currency`, and `Locale` seed the i18n layer.
+// Only MX / MXN / es-MX are populated at Phase 1 (task 3.8 seed script);
+// adding US / CO / BR in Phase 8 is a data-only change because every
+// per-country nuance lives in `Country.taxProfileSchema` (`jsonb`).
+//
+// Requirement 27.5 — the per-country tax profile schema is stored as
+// `jsonb` so future countries are added without migrations.
+//
+// Design §1.17 — backend error codes are enums; user-facing i18n happens
+// on the frontend. These tables only carry the catalog keys + metadata
+// every caller needs to format money, dates, and tax-profile forms.
+// ---------------------------------------------------------------------------
+
+/// A sovereign country (ISO-3166-1 alpha-2). Seeded per-market — today MX
+/// only; US/CO/BR expand in Phase 8.
+model Country {
+  /// ISO-3166-1 alpha-2 code (e.g. `MX`). Primary key so FK references
+  /// across the schema are stable and human-readable.
+  code                 String     @id @db.Char(2)
+  /// Display name in English (frontend maps to localized labels).
+  name                 String
+  /// ISO-4217 currency used as the default for accounts registered in
+  /// this country. FK to `Currency.code`.
+  defaultCurrencyCode  String     @map("default_currency_code") @db.Char(3)
+  /// BCP-47 locale used as the default for users registered in this
+  /// country. FK to `Locale.code`.
+  defaultLocale        String     @map("default_locale")
+  /// JSON Schema that describes every required + optional field for a
+  /// fiscal profile in this country (requirement 27.5). MX schema
+  /// requires `rfc`, `razonSocial`, `regimenFiscal`, `codigoPostal`.
+  taxProfileSchema     Json       @map("tax_profile_schema")
+  /// Phone country calling code (e.g. `+52` for MX). Optional so
+  /// non-phone-enabled countries don't require a value.
+  phonePrefix          String?    @map("phone_prefix")
+  /// Whether the country is currently exposed in the UI. Lets us
+  /// pre-seed Phase 8 countries disabled and flip them on with a
+  /// config change rather than a migration.
+  isActive             Boolean    @default(true) @map("is_active")
+  createdAt            DateTime   @default(now()) @map("created_at")
+  updatedAt            DateTime   @updatedAt @map("updated_at")
+
+  defaultCurrency      Currency   @relation(fields: [defaultCurrencyCode], references: [code], onDelete: Restrict, onUpdate: Restrict)
+  defaultLocaleRef     Locale     @relation(fields: [defaultLocale], references: [code], onDelete: Restrict, onUpdate: Restrict)
+  accounts             Account[]  @relation("AccountCountry")
+
+  @@index([isActive])
+  @@map("country")
+}
+
+/// ISO-4217 currency. Seeded with every currency the platform is
+/// expected to handle end-to-end (today MXN; USD/COP/BRL land with
+/// their countries in Phase 8).
+model Currency {
+  /// ISO-4217 alpha-3 code (e.g. `MXN`). Three uppercase letters.
+  code             String    @id @db.Char(3)
+  /// Display name in English.
+  name             String
+  /// Conventional currency symbol for UI rendering (`$`, `USD$`, etc.).
+  symbol           String
+  /// Number of minor units per major unit. 2 for MXN/USD/COP, 0 for
+  /// JPY. The `Money` value object (task 4.1) uses this via an
+  /// in-memory lookup so wire-level decimal strings are formatted
+  /// correctly without chasing per-currency edge cases.
+  minorUnitsScale  Int       @default(2) @map("minor_units_scale")
+  /// Whether the currency is currently exposed in the UI.
+  isActive         Boolean   @default(true) @map("is_active")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+
+  countries        Country[]
+  accounts         Account[]  @relation("AccountCurrency")
+
+  @@index([isActive])
+  @@map("currency")
+}
+
+/// BCP-47 locale (e.g. `es-MX`, `en-US`, `pt-BR`). Ships today with
+/// `es-MX`; additional locales are added as data in Phase 8.
+model Locale {
+  /// BCP-47 identifier.
+  code       String    @id
+  /// Display name in its own language (the convention in the ICU
+  /// locale registry — `Español (México)` for `es-MX`).
+  label      String
+  /// Fallback locale used when a translation is missing. `es-MX`
+  /// naturally falls back to `en-US` for UI strings the MX pack
+  /// does not yet cover.
+  fallback   String?
+  isActive   Boolean   @default(true) @map("is_active")
+  createdAt  DateTime  @default(now()) @map("created_at")
+  updatedAt  DateTime  @updatedAt @map("updated_at")
+
+  countries  Country[]
+
+  @@index([isActive])
+  @@map("locale")
+}
+
+
+// ---------------------------------------------------------------------------
+// Account hierarchy (task 3.3, design §2.1, §2.3).
+//
+// Requirement 2.1 — hierarchy is modeled with PostgreSQL `ltree` + a
+// nullable `parent_account_id`. Requirement 2.2 — `depth` mirrors
+// `nlevel(path)` and the full `path` is the chain from the tenant
+// root down to this account. Requirement 2.11 — the first segment of
+// `path` is always the tenant-root id (enforced by DB check constraint
+// below).
+//
+// Prisma's native type system doesn't model `ltree` natively, so we keep
+// the column as `Unsupported("ltree")` (read through raw SQL / typed
+// raw-query helpers). The `path`-related SQL (GiST index, check
+// constraint, trigger for `depth`) is emitted as a follow-up migration
+// because Prisma cannot synthesize `ltree`-specific DDL from the schema
+// file alone — that follow-up migration ships alongside this model.
+//
+// Fields:
+//   - `path`             — `ltree` of this account from root to self.
+//   - `parentAccountId`  — FK to this table (null for roots). Kept
+//                          alongside `path` for intuitive queries and
+//                          RDBMS FK integrity, as design §2.3 describes.
+//   - `depth`            — denormalized `nlevel(path)`. Maintained by
+//                          application code + trigger.
+//   - `tenantRootId`     — denormalized FK to the root of the tenant
+//                          subtree. Lets cross-tenant checks stay
+//                          O(1) without walking `ltree`.
+//   - `taxDataSharingPolicy` — per-edge policy for tax-profile
+//                          inheritance (Q2 in design §0.1). `SHARE_DOWN`
+//                          means descendants may resolve this account's
+//                          tax profile; `ISOLATE` blocks resolution
+//                          through this account.
+//   - `billingModality`  — `PREPAID` (hard zero stop) vs `CREDIT`
+//                          (stop at `-credit_limit`).
+//   - `creditLimit`      — nullable; required when modality is CREDIT,
+//                          enforced at the application layer.
+//   - `invoiceFrequency` — per-account CFDI cadence with inheritance
+//                          (task 51.1). `OFF` disables issuance entirely.
+// ---------------------------------------------------------------------------
+
+enum TaxDataSharingPolicy {
+  SHARE_DOWN
+  ISOLATE
+
+  @@map("tax_data_sharing_policy")
+}
+
+enum BillingModality {
+  PREPAID
+  CREDIT
+
+  @@map("billing_modality")
+}
+
+enum InvoiceFrequency {
+  PER_SHIPMENT
+  DAILY
+  WEEKLY
+  MONTHLY
+  OFF
+
+  @@map("invoice_frequency")
+}
+
+model Account {
+  /// UUIDv7 — time-ordered so child inserts interleave well with the
+  /// parent's ltree tail and keep the GiST index locality-friendly.
+  id                     String               @id @default(uuid()) @db.Uuid
+
+  /// ltree from the tenant root down to this account. The first label
+  /// is always the tenant-root id (enforced by a check constraint that
+  /// the migration below attaches; Prisma has no schema-level analog).
+  /// We type it as `Unsupported("ltree")` so Prisma ignores it for
+  /// type generation — reads/writes go through the repository helpers
+  /// in `src/modules/accounts/repositories/*` once task 15.x lands.
+  path                   Unsupported("ltree")
+
+  /// Denormalized `nlevel(path)`. Maintained by a DB trigger set up in
+  /// the follow-up migration; queries can filter on it without a
+  /// functional expression.
+  depth                  Int
+
+  /// FK to the parent account. `null` iff this row is a tenant root.
+  /// `onDelete: Restrict` — deleting a parent that still has children
+  /// should fail loudly; moving a subtree is a supervised
+  /// transactional operation, not a cascade.
+  parentAccountId        String?              @map("parent_account_id") @db.Uuid
+  parentAccount          Account?             @relation("AccountHierarchy", fields: [parentAccountId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  childAccounts          Account[]            @relation("AccountHierarchy")
+
+  /// FK to the tenant root. For roots this equals `id`. Denormalized
+  /// so `WHERE tenant_root_id = $root` stays trivially indexable even
+  /// when `ltree` is being rewritten.
+  tenantRootId           String               @map("tenant_root_id") @db.Uuid
+
+  /// Display name (human-facing). Not unique — tenants can have two
+  /// sub-accounts with the same label, disambiguated by `id`.
+  name                   String
+
+  /// Per-edge policy for tax-profile inheritance.
+  taxDataSharingPolicy   TaxDataSharingPolicy @default(ISOLATE) @map("tax_data_sharing_policy")
+
+  /// PREPAID vs CREDIT billing modality (requirement 12.3/12.4).
+  billingModality        BillingModality      @default(PREPAID) @map("billing_modality")
+
+  /// Maximum negative balance tolerated for CREDIT accounts. Stored
+  /// as `Decimal(14,4)` to match the `Money` amount precision
+  /// contract (design §1.18). NULL means "no explicit limit" — the
+  /// application treats that as zero.
+  creditLimit            Decimal?             @map("credit_limit") @db.Decimal(14, 4)
+
+  /// Default ISO-4217 currency used for balances, movements, and
+  /// quotes when the request doesn't force a specific one.
+  defaultCurrencyCode    String               @map("default_currency_code") @db.Char(3)
+  defaultCurrency        Currency             @relation(fields: [defaultCurrencyCode], references: [code], onDelete: Restrict, onUpdate: Restrict, name: "AccountCurrency")
+
+  /// ISO-3166-1 alpha-2 country this account is registered in.
+  countryCode            String               @map("country_code") @db.Char(2)
+  country                Country              @relation(fields: [countryCode], references: [code], onDelete: Restrict, onUpdate: Restrict, name: "AccountCountry")
+
+  /// Per-account CFDI issuance cadence (task 51.1). Default OFF so
+  /// issuance is opt-in — avoids accidental stamping on sub-accounts
+  /// without tax data.
+  invoiceFrequency       InvoiceFrequency     @default(OFF) @map("invoice_frequency")
+
+  /// Soft-delete style disable flag. `disabledAt IS NOT NULL` blocks
+  /// authentication for users under this account without cascading a
+  /// schema change through ltree.
+  disabledAt             DateTime?            @map("disabled_at")
+
+  createdAt              DateTime             @default(now()) @map("created_at")
+  updatedAt              DateTime             @updatedAt @map("updated_at")
+
+  users                  User[]
+  roles                  Role[]               @relation("AccountRoles")
+  invitations            Invitation[]
+  userGroups             UserGroup[]
+  addresses              Address[]
+  rateOverrides          AccountRateOverride[] @relation("AccountRateOverrideAccount")
+  shipments              Shipment[]            @relation("ShipmentAccount")
+  quotes                 Quote[]               @relation("QuoteAccount")
+
+  @@index([parentAccountId])
+  @@index([tenantRootId])
+  @@index([countryCode])
+  @@index([defaultCurrencyCode])
+  @@map("account")
+}
+
+// (relations defined after `User` is introduced — see below)
+
+
+// ---------------------------------------------------------------------------
+// Users + auth tokens (task 3.4, design §1.7, §2.4).
+//
+// Requirements:
+//   - 1.1 — a `User` is created under an `Account` during registration.
+//   - 1.4, 1.5 — passwords are Argon2id hashes; the raw plaintext
+//     never touches the DB. We store the hash as TEXT.
+//   - 1.6, 1.7 — refresh tokens rotate and live in their own table. A
+//     `familyId` groups every rotation generated by a single login so
+//     theft detection (using a `usedAt` token) can revoke the whole
+//     lineage with one UPDATE.
+//   - 4.3, 4.4, 5.3.1, 5.6 — `disabledAt` + `permVersion` give the
+//     permission resolver a deterministic way to reject stale JWTs
+//     without walking every role assignment.
+//   - 4.5 — email uniqueness is scoped to the tenant root so two
+//     unrelated tenants can register with the same contact address.
+//
+// The MFA fields are scaffolded here so task 8.8 can enrol TOTP
+// without a schema migration — today `mfaSecret` is always NULL.
+// ---------------------------------------------------------------------------
+
+model User {
+  id               String       @id @default(uuid()) @db.Uuid
+
+  /// FK to the account this user belongs to. A user lives at a single
+  /// node in the hierarchy; cross-account membership is not modeled.
+  accountId        String       @map("account_id") @db.Uuid
+  account          Account      @relation(fields: [accountId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  /// Denormalized FK to the tenant root so email uniqueness can be
+  /// enforced per tenant via a simple composite unique index.
+  /// Maintained by the application layer and cross-checked against
+  /// `Account.tenantRootId` on write.
+  tenantRootId     String       @map("tenant_root_id") @db.Uuid
+
+  /// Case-insensitive email via `citext`. Normalization (lowercasing)
+  /// still happens at the application layer for deterministic
+  /// comparisons across DB locales.
+  email            String       @db.Citext
+
+  /// Argon2id-encoded hash (requirement 1.5). Never plaintext.
+  passwordHash     String       @map("password_hash")
+
+  /// Display name shown in the UI. Not unique.
+  displayName      String       @map("display_name")
+
+  /// Preferred locale for this user (defaults applied by application
+  /// via `Account.country.defaultLocale`).
+  locale           String?
+
+  /// Email-verification state. `verifiedAt IS NOT NULL` means the
+  /// user has completed email verification and can authenticate.
+  verifiedAt       DateTime?    @map("verified_at")
+
+  /// Monotonic counter bumped on any permission change touching this
+  /// user. JWTs carry the version at issuance time; the guard
+  /// compares and forces a refresh when the user's version is newer
+  /// (requirement 5.6).
+  permVersion      Int          @default(0) @map("perm_version")
+
+  /// Soft-disable flag. `disabledAt IS NOT NULL` forces
+  /// `PermissionResolver` to return `{ effect: DENY, reason:
+  /// USER_DISABLED }` (requirement 5.3.1 / 4.3).
+  disabledAt       DateTime?    @map("disabled_at")
+
+  /// TOTP secret (base32). NULL until the user enrolls in MFA
+  /// (task 8.8). Because the secret is sensitive, it is intended to
+  /// be encrypted at rest via a column-level envelope — the
+  /// envelope-encryption migration lands alongside task 8.8.
+  mfaSecret        String?      @map("mfa_secret")
+  mfaEnabledAt     DateTime?    @map("mfa_enabled_at")
+
+  createdAt        DateTime     @default(now()) @map("created_at")
+  updatedAt        DateTime     @updatedAt @map("updated_at")
+
+  refreshTokens    RefreshToken[]
+  sessions         Session[]
+  userRoles        UserRole[]
+  userPermissions  UserPermission[]
+  invitationsCreated Invitation[]     @relation("InvitationCreatedBy")
+  userGroupMembers UserGroupMember[]
+  rateOverrides    UserRateOverride[] @relation("UserRateOverrideUser")
+  shipments        Shipment[]         @relation("ShipmentUser")
+  quotes           Quote[]            @relation("QuoteUser")
+
+  @@unique([tenantRootId, email])
+  @@index([accountId])
+  @@index([disabledAt])
+  @@map("user")
+}
+
+// ---------------------------------------------------------------------------
+// Opaque refresh tokens (task 3.4, design §1.7).
+//
+// Requirement 1.4, 1.6 — short-lived access JWT paired with a rotated
+// opaque refresh token. Requirement 1.7 — presenting a token that has
+// already been used must revoke every sibling in the same family so
+// a stolen token cannot persist a session.
+// ---------------------------------------------------------------------------
+
+model RefreshToken {
+  id          String    @id @default(uuid()) @db.Uuid
+
+  /// Argon2id hash of the random 256-bit token. The raw token only
+  /// ever exists in flight; the DB only sees the hash.
+  tokenHash   String    @unique @map("token_hash")
+
+  /// Groups every token produced by a single login (initial token +
+  /// every rotation). Theft detection walks this column to revoke
+  /// the full lineage.
+  familyId    String    @map("family_id") @db.Uuid
+
+  userId      String    @map("user_id") @db.Uuid
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: Restrict)
+
+  /// Populated when this token is presented at `/auth/refresh` so
+  /// the `onModuleInit` rotation guard can detect reuse.
+  usedAt      DateTime? @map("used_at")
+
+  /// Non-NULL once theft detection or a password reset forces the
+  /// family to be invalidated. Even if a caller somehow produces the
+  /// raw token afterwards, the guard rejects it.
+  revokedAt   DateTime? @map("revoked_at")
+
+  /// 30-day absolute expiry. Requests after this timestamp always
+  /// force reauthentication.
+  expiresAt   DateTime  @map("expires_at")
+
+  createdAt   DateTime  @default(now()) @map("created_at")
+
+  @@index([userId])
+  @@index([familyId])
+  @@index([expiresAt])
+  @@map("refresh_token")
+}
+
+// ---------------------------------------------------------------------------
+// Session (task 3.4, supporting tasks 8.4 / 32.x).
+//
+// A `Session` captures the active login — distinct from the refresh
+// token family because the session persists even when the refresh
+// token rotates. It's also the object a future "log out of all
+// devices" feature would operate on.
+//
+// Kept minimal today; expanded when the WebSocket gateway (task 32.x)
+// needs a per-session identifier.
+// ---------------------------------------------------------------------------
+
+model Session {
+  id          String    @id @default(uuid()) @db.Uuid
+
+  userId      String    @map("user_id") @db.Uuid
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: Restrict)
+
+  /// FK to the refresh-token family this session is currently bound
+  /// to. Rotation updates the family pointer via an UPDATE, not a
+  /// new Session row.
+  familyId    String    @map("family_id") @db.Uuid
+
+  /// User-agent snapshot from the login request (truncated on the
+  /// application side before insert).
+  userAgent   String?   @map("user_agent")
+
+  /// Remote IP captured at login, honoring Fastify `trustProxy`.
+  ipAddress   String?   @map("ip_address")
+
+  lastSeenAt  DateTime  @default(now()) @map("last_seen_at")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  revokedAt   DateTime? @map("revoked_at")
+
+  @@index([userId])
+  @@index([familyId])
+  @@map("session")
+}
+
+
+// ---------------------------------------------------------------------------
+// Authorization: permissions (catalog) + roles (presets) + per-user overrides
+// (task 3.5, design §1.9, §2.4, §3.4).
+//
+// Source of truth is the `Permission` table. Roles group permissions for
+// UI convenience; a per-user override (`UserPermission`) with
+// `effect = DENY` strictly beats every role grant (requirement 5.3.2).
+//
+// The explicit resolution order enforced by `PermissionResolver`
+// (task 9.2) is:
+//   1. `User.disabledAt IS NOT NULL`           → DENY / USER_DISABLED
+//   2. active `UserPermission` effect=DENY     → DENY / USER_OVERRIDE
+//   3. active `UserPermission` effect=ALLOW    → ALLOW / USER_OVERRIDE
+//   4. union of `RolePermission` for any role
+//      assigned via `UserRole`                 → ALLOW / ROLE
+//   5. otherwise                               → DENY / NO_GRANT
+// ---------------------------------------------------------------------------
+
+enum DataScope {
+  OWN
+  ACCOUNT
+  SUBTREE
+  GLOBAL
+
+  @@map("data_scope")
+}
+
+enum PermissionEffect {
+  ALLOW
+  DENY
+
+  @@map("permission_effect")
+}
+
+/// Stable catalog of every permission the platform understands.
+/// Seeded by the system (not tenant-editable) so codegen and feature
+/// guards can reference codes by string literal without runtime
+/// surprises.
+model Permission {
+  /// Flat dotted code — e.g. `shipment.label.purchase`. Matches the
+  /// decorator literals consumed by `@RequirePermission(...)`.
+  code                String               @id
+  /// Human-readable English label. Frontend maps to localized text.
+  label               String
+  /// Grouping key for the backoffice UI (e.g. `shipment`, `backoffice`).
+  category            String
+  /// Default data scope attached to ALLOW decisions that originate
+  /// from this permission's rule set. Per-role or per-user rows may
+  /// narrow it; they cannot widen it.
+  defaultDataScope    DataScope            @default(OWN) @map("default_data_scope")
+  /// Flag surfaced to the admin UI so destructive permissions
+  /// render a confirmation step (requirement 20.4).
+  isDangerous         Boolean              @default(false) @map("is_dangerous")
+  createdAt           DateTime             @default(now()) @map("created_at")
+  updatedAt           DateTime             @updatedAt @map("updated_at")
+
+  rolePermissions     RolePermission[]
+  userPermissions     UserPermission[]
+
+  @@index([category])
+  @@map("permission")
+}
+
+/// A role is a tenant-owned preset of permissions. System roles
+/// (`owner`, `admin`, `operator`, `read_only`) have `accountId = NULL`
+/// and `isSystem = true` — they cannot be edited or deleted.
+model Role {
+  id              String             @id @default(uuid()) @db.Uuid
+  /// Tenant this role belongs to (NULL for system roles).
+  accountId       String?            @map("account_id") @db.Uuid
+  account         Account?           @relation("AccountRoles", fields: [accountId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  /// Short machine-readable code. Unique per tenant (or globally
+  /// when `accountId IS NULL`). Uniqueness enforced by a partial
+  /// index in the migration follow-up.
+  code            String
+  /// Human display name.
+  label           String
+  isSystem        Boolean            @default(false) @map("is_system")
+  createdAt       DateTime           @default(now()) @map("created_at")
+  updatedAt       DateTime           @updatedAt @map("updated_at")
+
+  rolePermissions RolePermission[]
+  userRoles       UserRole[]
+
+  @@index([accountId])
+  @@map("role")
+}
+
+/// Many-to-many join: a role grants a set of permissions, optionally
+/// with a narrower `dataScope` than the permission's default.
+model RolePermission {
+  roleId         String              @map("role_id") @db.Uuid
+  permissionCode String              @map("permission_code")
+  /// Per-link scope. When NULL the resolver uses
+  /// `Permission.defaultDataScope`.
+  dataScope      DataScope?          @map("data_scope")
+
+  role       Role       @relation(fields: [roleId], references: [id], onDelete: Cascade, onUpdate: Restrict)
+  permission Permission @relation(fields: [permissionCode], references: [code], onDelete: Restrict, onUpdate: Restrict)
+
+  @@id([roleId, permissionCode])
+  @@index([permissionCode])
+  @@map("role_permission")
+}
+
+/// Many-to-many: users to roles. Deleting a user cascades its
+/// memberships; revoking a role is an explicit `UserRole` delete.
+model UserRole {
+  userId     String   @map("user_id") @db.Uuid
+  roleId     String   @map("role_id") @db.Uuid
+  assignedAt DateTime @default(now()) @map("assigned_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: Restrict)
+  role Role @relation(fields: [roleId], references: [id], onDelete: Cascade, onUpdate: Restrict)
+
+  @@id([userId, roleId])
+  @@index([roleId])
+  @@map("user_role")
+}
+
+/// Per-user override. `DENY` wins over every role grant
+/// (requirement 5.3.2). `ALLOW` may be narrower in scope than the
+/// permission's default — the resolver respects the override's scope.
+///
+/// `expiresAt` supports time-bounded grants (time-boxed elevation);
+/// when NULL the override never expires.
+model UserPermission {
+  userId         String            @map("user_id") @db.Uuid
+  permissionCode String            @map("permission_code")
+  effect         PermissionEffect
+  dataScope      DataScope?        @map("data_scope")
+  expiresAt      DateTime?         @map("expires_at")
+  grantedByUserId String?          @map("granted_by_user_id") @db.Uuid
+  createdAt      DateTime          @default(now()) @map("created_at")
+
+  user       User       @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: Restrict)
+  permission Permission @relation(fields: [permissionCode], references: [code], onDelete: Restrict, onUpdate: Restrict)
+
+  @@id([userId, permissionCode])
+  @@index([permissionCode])
+  @@index([expiresAt])
+  @@map("user_permission")
+}
+
+
+// ---------------------------------------------------------------------------
+// Audit log — append-only (task 3.6, requirement 17.*).
+//
+// Every dangerous or fiscally-relevant action writes a row here. The
+// migration below revokes `UPDATE` and `DELETE` on `audit_log` from the
+// application DB role so a compromised application cannot rewrite
+// history (requirement 17.3). Reads are allowed via a dedicated viewer
+// permission (task 63.x).
+// ---------------------------------------------------------------------------
+
+model AuditLog {
+  id            BigInt   @id @default(autoincrement())
+  /// Account scope (required so the `TenantScopedRepository` guard
+  /// can filter). NULL only for system-level actions (e.g. cron
+  /// reconciliation) — but those also get written against the
+  /// platform's own tenant root, so this column rarely goes NULL
+  /// in practice.
+  accountId     String?  @map("account_id") @db.Uuid
+  /// Actor that triggered the action. NULL for background jobs.
+  actorUserId   String?  @map("actor_user_id") @db.Uuid
+  /// Dotted action string (matches permission codes where applicable,
+  /// e.g. `shipment.label.purchase`, or kind-specific codes like
+  /// `balance.debit`).
+  action        String
+  /// Dotted target type (`Shipment`, `User`, `Role`, `CarrierRateCard`).
+  targetType    String   @map("target_type")
+  targetId      String?  @map("target_id")
+  /// Before / after structural snapshots. `before` is NULL for inserts;
+  /// `after` is NULL for deletes.
+  before        Json?
+  after         Json?
+  ipAddress     String?  @map("ip_address")
+  userAgent     String?  @map("user_agent")
+  /// Trace id from the request logger so audit entries correlate with
+  /// the JSON log line emitted for the same request.
+  traceId       String   @map("trace_id")
+  occurredAt    DateTime @default(now()) @map("occurred_at")
+
+  @@index([accountId, occurredAt])
+  @@index([actorUserId, occurredAt])
+  @@index([action])
+  @@index([targetType, targetId])
+  @@index([traceId])
+  @@map("audit_log")
+}
+
+
+// ---------------------------------------------------------------------------
+// Transactional outbox (task 3.7, design §3.5).
+//
+// Every cross-system side effect (carrier label purchase, CFDI stamping,
+// balance credit after payment, Shopify fulfillment push) inserts an
+// `OutboxEvent` in the same PG transaction as its domain write. A BullMQ
+// drainer (task 7.2) polls unpublished rows and dispatches them to the
+// topic-specific worker queue, guaranteeing at-least-once delivery with
+// idempotent consumers (property 11).
+// ---------------------------------------------------------------------------
+
+model OutboxEvent {
+  id           BigInt    @id @default(autoincrement())
+  /// Account the event is scoped to; lets the drainer fan out
+  /// work without a separate tenancy column per consumer.
+  accountId    String?   @map("account_id") @db.Uuid
+  /// Dotted topic (e.g. `shipment.requested_label`,
+  /// `payment.succeeded`, `cfdi.issue_requested`). Workers are
+  /// wired to topics, not table ids.
+  topic        String
+  /// Opaque payload for the consumer. Kept in `jsonb` so we can
+  /// index selectively if a specific topic needs it.
+  payload      Json
+  /// Attempt counter bumped by the drainer on each retry.
+  attempts     Int       @default(0)
+  /// Last drainer error, truncated at the application layer to keep
+  /// rows compact.
+  lastError    String?   @map("last_error")
+  createdAt    DateTime  @default(now()) @map("created_at")
+  publishedAt  DateTime? @map("published_at")
+
+  @@index([publishedAt])
+  @@index([topic, publishedAt])
+  @@index([accountId])
+  @@map("outbox_event")
+}
+
+// ---------------------------------------------------------------------------
+// Users module — invitations + groups (task 16.1, 16.3, design §3.2).
+//
+// Requirements:
+//   - 4.1 — an authorized user invites a sub-user by email; we create a
+//     pending `Invitation` (NOT a `User`) with a single-use acceptance
+//     token. The `User` row is only created on accept (task 16.1).
+//   - 4.2 — accept binds the new `User` to `invitation.accountId` and
+//     grants any roles declared on the invitation.
+//   - 4.5 — email uniqueness is enforced at the tenant-root level on
+//     `user.tenant_root_id + user.email`; an invitation for an already
+//     registered email is rejected at the service boundary.
+//   - 4.6 — `UserGroup` is the target of bulk-permission grouping and
+//     rate-override grouping; CRUD is scoped to a single account.
+//
+// `Invitation.tokenHash` mirrors the refresh-token and email-verification
+// token patterns (SHA-256 hex of a 256-bit random; raw value only ever
+// exists in transit). The 7-day TTL comes from the service layer.
+// ---------------------------------------------------------------------------
+
+model Invitation {
+  id               String    @id @default(uuid()) @db.Uuid
+
+  /// Account the invitee will belong to once the invitation is
+  /// accepted. FK restricted on delete so a pending invitation keeps
+  /// the target account alive in the foreign-key graph until it is
+  /// accepted or revoked.
+  accountId        String    @map("account_id") @db.Uuid
+  account          Account   @relation(fields: [accountId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  /// Denormalized FK to the tenant root so the uniqueness guard and
+  /// the cross-tenant check in `InvitationService.invite` stay O(1).
+  /// Application layer cross-checks against `Account.tenantRootId`.
+  tenantRootId     String    @map("tenant_root_id") @db.Uuid
+
+  /// Case-insensitive email the invitation was sent to. Stored as
+  /// `citext` so the uniqueness guard against `user.email` uses the
+  /// same normalization.
+  email            String    @db.Citext
+
+  /// SHA-256 hex of the 256-bit random acceptance token. The raw
+  /// token only exists in flight (in the invitation email URL); the
+  /// DB only sees the hash. Unique so `findUnique({ tokenHash })` is
+  /// an indexed lookup.
+  tokenHash        String    @unique @map("token_hash")
+
+  /// Role codes (referencing `role.code` — either system role codes
+  /// like `operator` / `read_only`, or tenant role codes) that
+  /// InvitationService will grant on accept. Stored as `text[]` so
+  /// operators can grant multiple roles in one invitation without a
+  /// join table on a row that will likely be deleted on accept.
+  rolesToGrant     String[]  @default([]) @map("roles_to_grant")
+
+  /// 7-day TTL from creation (set by the service). A presented token
+  /// past this timestamp returns `INVITATION_EXPIRED`.
+  expiresAt        DateTime  @map("expires_at")
+
+  /// Non-NULL once the invitation has been accepted. Prevents replay
+  /// of the same token; `INVITATION_ALREADY_ACCEPTED` is surfaced
+  /// when the accept endpoint sees this non-NULL.
+  acceptedAt       DateTime? @map("accepted_at")
+
+  /// Non-NULL once the invitation is manually revoked. Revoked
+  /// invitations present the same `INVITATION_EXPIRED` code as
+  /// natural expirations — single error shape resists probing.
+  revokedAt        DateTime? @map("revoked_at")
+
+  /// FK to the user who created the invitation. NULL only for
+  /// system-driven flows (none in P1); kept nullable so a deletion
+  /// of the creating user does not cascade through the invitation
+  /// history.
+  createdByUserId  String?   @map("created_by_user_id") @db.Uuid
+  createdBy        User?     @relation("InvitationCreatedBy", fields: [createdByUserId], references: [id], onDelete: SetNull, onUpdate: Restrict)
+
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+
+  @@index([accountId])
+  @@index([tenantRootId, email])
+  @@index([expiresAt])
+  @@map("invitation")
+}
+
+/// Account-scoped grouping for bulk permission management and
+/// rate-override targeting (design §3.2, requirement 4.6). A group
+/// belongs to exactly one account; membership is many-to-many with
+/// `User` via `UserGroupMember`.
+model UserGroup {
+  id          String    @id @default(uuid()) @db.Uuid
+
+  accountId   String    @map("account_id") @db.Uuid
+  account     Account   @relation(fields: [accountId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  /// Display name. Unique within the owning account — two tenants
+  /// may each have a group called `Operaciones` but one tenant may
+  /// not.
+  name        String
+
+  /// Optional long-form description shown in the admin UI.
+  description String?
+
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+
+  members     UserGroupMember[]
+  rateOverrides GroupRateOverride[] @relation("GroupRateOverrideGroup")
+
+  @@unique([accountId, name])
+  @@index([accountId])
+  @@map("user_group")
+}
+
+/// Composite-key join between `UserGroup` and `User`. Present-ness
+/// of the row IS the membership; no per-member attributes today
+/// (a future task may add `assignedAt`, `assignedByUserId`).
+model UserGroupMember {
+  userGroupId String    @map("user_group_id") @db.Uuid
+  userId      String    @map("user_id") @db.Uuid
+  assignedAt  DateTime  @default(now()) @map("assigned_at")
+
+  userGroup   UserGroup @relation(fields: [userGroupId], references: [id], onDelete: Cascade, onUpdate: Restrict)
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: Restrict)
+
+  @@id([userGroupId, userId])
+  @@index([userId])
+  @@map("user_group_member")
+}
+
+
+// ---------------------------------------------------------------------------
+// Addresses module — per-account address book + MX postal-code cache
+// (task 17.1 / 17.2, design §3.2 "addresses: address book + geocoding").
+//
+// Requirements:
+//   - 6.1 — an account stores an arbitrary number of named addresses. The
+//     `(account_id, name)` unique index enforces name uniqueness per
+//     account so the address book is navigable by label.
+//   - 6.2 — when a Mexican address is entered with a valid 5-digit postal
+//     code, city (`municipality`) and state (`state`) are auto-populated
+//     from the `postal_code` cache table seeded at bootstrap.
+//   - 6.3 — when the postal code is not in the cache, the address is
+//     accepted without auto-population; the application layer flags it
+//     `needsManualReview` in the response body (not stored on the row
+//     itself to keep the table hot-path minimal).
+//   - 6.4 — every persisted address carries the minimum shape required
+//     by `ICarrierAdapter.QuoteInput` (country, postal code, state, city,
+//     street, contact name, contact phone).
+//   - 6.5 — optional latitude/longitude columns for geocoded addresses;
+//     Phase 1 leaves them NULL via `StubGeocoder`, Phase 3 swaps in a
+//     real provider.
+//
+// Design decisions:
+//   - `PostalCode` rows use a composite primary key of
+//     `(code, colonia, country_code)` because a single Mexican postal
+//     code frequently covers multiple colonias within one
+//     municipality — the service returns the full `colonias[]` list
+//     to the caller so the UI can offer a picker.
+//   - Addresses are `account`-scoped (not `user`-scoped). Every user in
+//     an account sees every address in that account; `TenantScope`
+//     filters at the repository layer keep cross-tenant reads empty.
+//   - `is_default` is a per-account flag; only one address per account
+//     SHOULD carry `TRUE`, but the DB does not enforce it — the
+//     service flips the previous default in the same transaction when
+//     a new default is set (idempotent on repeat calls).
+// ---------------------------------------------------------------------------
+
+model Address {
+  /// UUIDv7 — time-ordered so list queries stay index-friendly.
+  id               String    @id @default(uuid()) @db.Uuid
+
+  /// Account that owns this address entry (requirement 6.1). The
+  /// `TenantScopedRepository` filter pattern from design §1.8 keeps
+  /// every read scoped to the caller's resolved `DataScope`.
+  accountId        String    @map("account_id") @db.Uuid
+  account          Account   @relation(fields: [accountId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  /// Human-readable label the account owner assigns (e.g.
+  /// "Bodega Polanco", "Oficina CDMX"). Unique per account so the
+  /// address book stays navigable by label — the `@@unique([accountId, name])`
+  /// below enforces it.
+  name             String
+
+  /// Person who receives the package at this address (required for
+  /// carrier quote/label APIs — requirement 6.4).
+  recipientName    String    @map("recipient_name")
+
+  /// Optional business name (razón comercial) when the address is a
+  /// company location. Distinct from the tax profile's `razonSocial`.
+  companyName      String?   @map("company_name")
+
+  /// Contact phone (required for carrier quote/label APIs —
+  /// requirement 6.4). Stored as the user-supplied string; the
+  /// application layer normalizes to E.164 at validation time.
+  phone            String
+
+  /// Optional contact email for shipment notifications.
+  email            String?
+
+  /// Street name (no exterior/interior number — those are separate
+  /// columns so Mexican address formatting stays faithful).
+  street           String
+
+  /// Exterior number ("numExt") — the building number facing the
+  /// street. Required for Mexican addresses per carrier APIs.
+  numExt           String    @map("num_ext")
+
+  /// Interior number ("numInt") — apartment / office inside the
+  /// building. Optional.
+  numInt           String?   @map("num_int")
+
+  /// Neighborhood / subdivision. For MX addresses this is typically
+  /// populated from the matching `PostalCode.colonia` when the user
+  /// picks from the auto-populated list.
+  colonia          String
+
+  /// City / municipality. Auto-populated from `PostalCode.municipality`
+  /// when the code resolves.
+  municipality     String
+
+  /// State code (e.g. `CDMX`, `JAL`, `NL`). Auto-populated from
+  /// `PostalCode.state` when the code resolves. Stored as the short
+  /// Mexican state code; carrier adapters map to their own codes.
+  state            String
+
+  /// 5-digit Mexican postal code (or the local equivalent for
+  /// non-MX addresses). Stored as string so leading zeros survive.
+  postalCode       String    @map("postal_code")
+
+  /// ISO-3166-1 alpha-2 country code. Phase 1 only emits `MX`; the
+  /// column is ready for multi-country Phase 8 without a migration.
+  countryCode      String    @map("country_code") @db.Char(2)
+
+  /// Free-form notes the user attaches to the address (delivery
+  /// instructions, building access codes). Optional.
+  notes            String?
+
+  /// Whether this is the account's default address. Only one address
+  /// per account SHOULD carry `TRUE` — the service flips the previous
+  /// default to `FALSE` in the same transaction when a new default is
+  /// set. Index below supports "find the current default" queries.
+  isDefault        Boolean   @default(false) @map("is_default")
+
+  /// Geocoded latitude (requirement 6.5). NULL in Phase 1
+  /// (`StubGeocoder` always returns null); the real provider lands
+  /// in Phase 3.
+  latitude         Decimal?  @db.Decimal(9, 6)
+
+  /// Geocoded longitude. Same NULL-ability rationale as `latitude`.
+  longitude        Decimal?  @db.Decimal(9, 6)
+
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+
+  @@unique([accountId, name])
+  @@index([accountId, isDefault])
+  @@index([accountId])
+  @@index([postalCode])
+  @@map("address")
+}
+
+// ---------------------------------------------------------------------------
+// PostalCode — seeded cache for MX postal-code → (colonia, municipality,
+// state) expansion (task 17.2, requirement 6.2/6.3).
+//
+// Seeded with 10 representative Mexican postal codes in Phase 1 via
+// `prisma/seed.ts` + `scripts/seed-raw.sql`. The full sepomex dataset
+// ships with the geocoding stage (Phase 3) when the real provider takes
+// over — at that point this table becomes a lookup fallback only.
+// ---------------------------------------------------------------------------
+
+model PostalCode {
+  /// Postal code itself (5 digits for MX; kept as a string so leading
+  /// zeros survive). Not unique on its own — one code maps to many
+  /// colonias inside the same municipality.
+  code         String    @map("code")
+
+  /// ISO-3166-1 alpha-2 country code. Phase 1 seeds `MX` only; the
+  /// column is present so future countries are a data-only change.
+  countryCode  String    @map("country_code") @db.Char(2)
+
+  /// Neighborhood / colonia for this row. Part of the composite PK
+  /// because `(code, colonia)` is the natural uniqueness key.
+  colonia      String    @map("colonia")
+
+  /// City / municipality the code sits in.
+  municipality String    @map("municipality")
+
+  /// State code (e.g. `CDMX`, `JAL`, `NL`).
+  state        String    @map("state")
+
+  createdAt    DateTime  @default(now()) @map("created_at")
+
+  @@id([code, colonia, countryCode])
+  @@index([code, countryCode])
+  @@map("postal_code")
+}
+
+
+// ---------------------------------------------------------------------------
+// Carriers module — catalog + rate cards + rate rows (tasks 18.6 / 18.7).
+//
+// Design refs:
+//   - §3.3 — `CarrierCatalog` is the persistent view of paqueterías
+//     the platform knows about. The in-memory `CarrierRegistry`
+//     binds adapters at boot; this table is the operator-editable
+//     record the backoffice UI surfaces.
+//   - §2.1 — rate-card tables with `validFrom` / `validTo` so
+//     multiple cards can coexist for one carrier; the repository
+//     detects overlap and the quoting engine picks the active one.
+//   - §1.18 — prices land as `Decimal(14, 4)` to match the `Money`
+//     value object's minor-unit precision contract.
+//
+// Requirement refs:
+//   - 7.1 / 7.4 — the catalog is where the `yadron-internal`
+//     manual carrier seed lives; MVP registration pulls from here.
+//   - 8.1 / 15.1 — `findEligible(from, to)` walks the catalog's
+//     `countryCodes` to decide which adapters to fan out to.
+//   - 15.2 / 15.3 — rate rows support overlap detection +
+//     point-in-time lookup.
+// ---------------------------------------------------------------------------
+
+model CarrierCatalog {
+  /// UUIDv7. Stable identifier the backoffice references; the
+  /// human-meaningful key is `carrierCode`.
+  id            String            @id @default(uuid()) @db.Uuid
+
+  /// Stable machine code — `yadron-internal`, `fedex`, `estafeta`.
+  /// Adapter binding uses this field; the registry rejects
+  /// duplicate adapters with the same code (requirement 7.2).
+  carrierCode   String            @unique @map("carrier_code")
+
+  /// Human-readable display name (e.g. "Yadron Interno").
+  displayName   String            @map("display_name")
+
+  /// ISO-3166-1 alpha-2 country codes the carrier operates in.
+  /// `findEligible(from, to)` filters adapters on this list.
+  countryCodes  String[]          @default([]) @map("country_codes")
+
+  /// Capability tags mirroring {@link CarrierCapability} values
+  /// (`QUOTE`, `PURCHASE_LABEL`, `TRACK`, `CANCEL`, `WEBHOOK`).
+  /// Kept as a flexible `text[]` so Phase-3 capabilities (e.g.
+  /// `PICKUP_SCHEDULING`) do not require a migration.
+  capabilities  String[]          @default([]) @map("capabilities")
+
+  /// Whether the catalog row is currently exposed to quoting. Flips
+  /// off when an operator disables a carrier in the backoffice
+  /// without deleting its history.
+  active        Boolean           @default(true)
+
+  createdAt     DateTime          @default(now()) @map("created_at")
+  updatedAt     DateTime          @updatedAt @map("updated_at")
+
+  rateCards     CarrierRateCard[]
+  marginPolicies       MarginPolicy[]         @relation("MarginPolicyCarrier")
+  userRateOverrides    UserRateOverride[]     @relation("UserRateOverrideCarrier")
+  groupRateOverrides   GroupRateOverride[]    @relation("GroupRateOverrideCarrier")
+  accountRateOverrides AccountRateOverride[]  @relation("AccountRateOverrideCarrier")
+  shipments            Shipment[]             @relation("ShipmentCarrierCatalog")
+
+  @@index([active])
+  @@map("carrier_catalog")
+}
+
+/// One validity-bounded rate card per carrier. Multiple cards can
+/// coexist — e.g. the current card + next quarter's card — and the
+/// repository picks the active one at quote time.
+model CarrierRateCard {
+  id                 String             @id @default(uuid()) @db.Uuid
+
+  /// FK to the owning carrier.
+  carrierCatalogId   String             @map("carrier_catalog_id") @db.Uuid
+  carrierCatalog     CarrierCatalog     @relation(fields: [carrierCatalogId], references: [id], onDelete: Cascade, onUpdate: Restrict)
+
+  /// Operator-facing card name (e.g. `2026 Q1 MX estándar`).
+  name               String
+
+  /// ISO-4217 currency every row on this card is denominated in.
+  /// The adapter's `Money` wrapping reads this value.
+  currency           String             @default("MXN") @db.Char(3) @map("currency")
+
+  /// Validity window. `validFrom` is inclusive; `validTo` is
+  /// exclusive and nullable (open-ended cards). The application
+  /// layer uses `tstzrange(validFrom, validTo)` for overlap
+  /// detection; Prisma's schema cannot represent `tstzrange`
+  /// natively, so the repository layer composes the range at
+  /// query time.
+  validFrom          DateTime           @map("valid_from")
+  validTo            DateTime?          @map("valid_to")
+
+  active             Boolean            @default(true)
+  createdAt          DateTime           @default(now()) @map("created_at")
+
+  rateRows           CarrierRateRow[]
+
+  @@index([carrierCatalogId, active])
+  @@index([validFrom])
+  @@index([validTo])
+  @@map("carrier_rate_card")
+}
+
+/// One row inside a rate card. Keyed on lane + weight bracket; the
+/// quoting lookup picks the row whose `(from, to, weightMin..weightMax)`
+/// matches the requested shipment.
+model CarrierRateRow {
+  id           String           @id @default(uuid()) @db.Uuid
+
+  rateCardId   String           @map("rate_card_id") @db.Uuid
+  rateCard     CarrierRateCard  @relation(fields: [rateCardId], references: [id], onDelete: Cascade, onUpdate: Restrict)
+
+  /// ISO-3166-1 alpha-2 country code the shipment originates in.
+  fromCountry  String           @map("from_country") @db.Char(2)
+
+  /// Carrier-specific zone label (MX-N / MX-C / CDMX / MX-01 …).
+  /// Free-form `text` because different carriers use different
+  /// zone taxonomies.
+  fromZone     String           @map("from_zone")
+
+  /// ISO-3166-1 alpha-2 country code of the destination.
+  toCountry    String           @map("to_country") @db.Char(2)
+
+  toZone       String           @map("to_zone")
+
+  /// Inclusive lower bound of the weight bracket (kg).
+  weightMin    Decimal          @map("weight_min") @db.Decimal(10, 3)
+
+  /// Inclusive upper bound of the weight bracket (kg).
+  weightMax    Decimal          @map("weight_max") @db.Decimal(10, 3)
+
+  /// Price for this bracket, in the rate card's currency. Stored
+  /// as `Decimal(14,4)` to match the `Money` precision contract
+  /// (design §1.18).
+  price        Decimal          @db.Decimal(14, 4)
+
+  /// Optional minimum charge. When present and greater than `price`,
+  /// the adapter surfaces `minCharge` as the quoted amount.
+  minCharge    Decimal?         @map("min_charge") @db.Decimal(14, 4)
+
+  createdAt    DateTime         @default(now()) @map("created_at")
+
+  @@index([rateCardId, fromCountry, fromZone, toCountry, toZone, weightMin])
+  @@index([rateCardId])
+  @@map("carrier_rate_row")
+}
+
+
+// ---------------------------------------------------------------------------
+// Rates module — margin policies + per-user / per-group / per-account rate
+// overrides (tasks 19.1 / 19.5, design §3.3, requirements 9.* / 15.6 / 15.7).
+//
+// Design refs:
+//   - §3.3 — `resolveEffectiveRate` walks overrides in the order
+//     USER → GROUP → ACCOUNT (ltree ancestors) → CARRIER MARGIN POLICY →
+//     default pass-through (no margin). Each override row carries a
+//     `kind` discriminator (`PERCENT` / `FLAT` / `TIERED`) and the
+//     corresponding formula columns.
+//   - §1.18 — decimal-backed monetary columns, JSONB tiers. The
+//     runtime `applyMargin` helper wraps them into `Money`
+//     values so arithmetic stays in bigint minor units.
+//
+// The shape intentionally mirrors the `CarrierRateCard` conventions
+// (validFrom / validTo / active) so the operator mental model stays
+// consistent across the rate-admin surface.
+//
+// Every override is scoped to one `CarrierCatalog`. `serviceCode` is
+// nullable because an override without a service code applies to every
+// carrier service the carrier offers. `validFrom` is inclusive;
+// `validTo` is exclusive and nullable (open-ended); `active` lets the
+// operator flip a row off without deleting it.
+// ---------------------------------------------------------------------------
+
+enum MarginPolicyKind {
+  PERCENT
+  FLAT
+  TIERED
+
+  @@map("margin_policy_kind")
+}
+
+/// Per-carrier margin policy. `active` rows apply to every quote
+/// for the carrier that lands in the `validFrom` / `validTo`
+/// window; the resolver walks more-specific overrides first and
+/// only falls back here when no user / group / account match
+/// exists. When no policy matches either, the resolver emits a
+/// pass-through `EffectiveRate` with `finalPrice = baseRate`.
+model MarginPolicy {
+  id                String           @id @default(uuid()) @db.Uuid
+
+  /// FK to the owning carrier. Every margin policy is carrier-
+  /// scoped — tenant-wide defaults are achieved by creating one
+  /// policy per carrier, not by a null column here.
+  carrierCatalogId  String           @map("carrier_catalog_id") @db.Uuid
+  carrierCatalog    CarrierCatalog   @relation(fields: [carrierCatalogId], references: [id], onDelete: Cascade, onUpdate: Restrict, name: "MarginPolicyCarrier")
+
+  /// Formula discriminator. `PERCENT` uses `percent`; `FLAT` uses
+  /// `flatAmount` + `flatCurrency`; `TIERED` uses `tiers` JSONB.
+  kind              MarginPolicyKind
+
+  /// Percent (whole-number basis — `15` = 15%). Required when
+  /// `kind = 'PERCENT'`; the service DTO validates non-negativity
+  /// so the `finalPrice >= baseRate` invariant holds (req 9.5).
+  percent           Decimal?         @db.Decimal(9, 4)
+
+  /// Flat amount in minor-unit decimal form (stored at the card's
+  /// precision to match the `Money` wire contract). Required when
+  /// `kind = 'FLAT'`.
+  flatAmount        Decimal?         @map("flat_amount") @db.Decimal(14, 4)
+
+  /// ISO-4217 currency for the `flatAmount`. Required when
+  /// `kind = 'FLAT'`; the resolver rejects mixes with the base
+  /// rate currency at apply time (requirement 9.8).
+  flatCurrency      String?          @map("flat_currency") @db.Char(3)
+
+  /// Tier table for `kind = 'TIERED'`. Shape:
+  /// `[{ weightMaxKg: number, amount: string, currency: string }]`
+  /// — the resolver picks the first tier whose `weightMaxKg`
+  /// covers the shipment weight.
+  tiers             Json?
+
+  validFrom         DateTime         @map("valid_from")
+  validTo           DateTime?        @map("valid_to")
+
+  active            Boolean          @default(true)
+  createdAt         DateTime         @default(now()) @map("created_at")
+  updatedAt         DateTime         @updatedAt @map("updated_at")
+
+  @@index([carrierCatalogId, active])
+  @@index([validFrom])
+  @@map("margin_policy")
+}
+
+/// Per-user rate override. Most specific of the three override
+/// layers — when an active row matches the resolution context at
+/// `ctx.at`, the resolver returns `basis = USER_OVERRIDE` without
+/// consulting groups, account ancestors, or the margin policy.
+model UserRateOverride {
+  id                String          @id @default(uuid()) @db.Uuid
+
+  userId            String          @map("user_id") @db.Uuid
+  user              User            @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: Restrict, name: "UserRateOverrideUser")
+
+  carrierCatalogId  String          @map("carrier_catalog_id") @db.Uuid
+  carrierCatalog    CarrierCatalog  @relation(fields: [carrierCatalogId], references: [id], onDelete: Cascade, onUpdate: Restrict, name: "UserRateOverrideCarrier")
+
+  /// Carrier service code (e.g. `express`, `ground`). NULL means
+  /// the override applies to every service from the carrier.
+  serviceCode       String?         @map("service_code")
+
+  kind              MarginPolicyKind
+  percent           Decimal?        @db.Decimal(9, 4)
+  flatAmount        Decimal?        @map("flat_amount") @db.Decimal(14, 4)
+  flatCurrency      String?         @map("flat_currency") @db.Char(3)
+  tiers             Json?
+
+  validFrom         DateTime        @map("valid_from")
+  validTo           DateTime?       @map("valid_to")
+
+  active            Boolean         @default(true)
+  createdAt         DateTime        @default(now()) @map("created_at")
+
+  @@index([userId, carrierCatalogId, active])
+  @@index([carrierCatalogId])
+  @@index([validFrom])
+  @@map("user_rate_override")
+}
+
+/// Per-group rate override. Resolved after user overrides and
+/// before account overrides — when the user belongs to any group
+/// that has an active matching row, the resolver returns
+/// `basis = GROUP_OVERRIDE`.
+model GroupRateOverride {
+  id                String          @id @default(uuid()) @db.Uuid
+
+  userGroupId       String          @map("user_group_id") @db.Uuid
+  userGroup         UserGroup       @relation(fields: [userGroupId], references: [id], onDelete: Cascade, onUpdate: Restrict, name: "GroupRateOverrideGroup")
+
+  carrierCatalogId  String          @map("carrier_catalog_id") @db.Uuid
+  carrierCatalog    CarrierCatalog  @relation(fields: [carrierCatalogId], references: [id], onDelete: Cascade, onUpdate: Restrict, name: "GroupRateOverrideCarrier")
+
+  serviceCode       String?         @map("service_code")
+
+  kind              MarginPolicyKind
+  percent           Decimal?        @db.Decimal(9, 4)
+  flatAmount        Decimal?        @map("flat_amount") @db.Decimal(14, 4)
+  flatCurrency      String?         @map("flat_currency") @db.Char(3)
+  tiers             Json?
+
+  validFrom         DateTime        @map("valid_from")
+  validTo           DateTime?       @map("valid_to")
+
+  active            Boolean         @default(true)
+  createdAt         DateTime        @default(now()) @map("created_at")
+
+  @@index([userGroupId, carrierCatalogId, active])
+  @@index([carrierCatalogId])
+  @@index([validFrom])
+  @@map("group_rate_override")
+}
+
+/// Per-account rate override. Resolved after user + group overrides
+/// by walking the user's account hierarchy from self to tenant root
+/// (requirement 9.1.3); the first ancestor with an active matching
+/// row wins and the resolver returns `basis = ACCOUNT_OVERRIDE`.
+model AccountRateOverride {
+  id                String          @id @default(uuid()) @db.Uuid
+
+  accountId         String          @map("account_id") @db.Uuid
+  account           Account         @relation(fields: [accountId], references: [id], onDelete: Cascade, onUpdate: Restrict, name: "AccountRateOverrideAccount")
+
+  carrierCatalogId  String          @map("carrier_catalog_id") @db.Uuid
+  carrierCatalog    CarrierCatalog  @relation(fields: [carrierCatalogId], references: [id], onDelete: Cascade, onUpdate: Restrict, name: "AccountRateOverrideCarrier")
+
+  serviceCode       String?         @map("service_code")
+
+  kind              MarginPolicyKind
+  percent           Decimal?        @db.Decimal(9, 4)
+  flatAmount        Decimal?        @map("flat_amount") @db.Decimal(14, 4)
+  flatCurrency      String?         @map("flat_currency") @db.Char(3)
+  tiers             Json?
+
+  validFrom         DateTime        @map("valid_from")
+  validTo           DateTime?       @map("valid_to")
+
+  active            Boolean         @default(true)
+  createdAt         DateTime        @default(now()) @map("created_at")
+
+  @@index([accountId, carrierCatalogId, active])
+  @@index([carrierCatalogId])
+  @@index([validFrom])
+  @@map("account_rate_override")
+}
+
+// ---------------------------------------------------------------------------
+// Shipments module — Shipment + Label (tasks 21.1 / 21.2, design §2.1, §3.3).
+//
+// Design refs:
+//   - §3.3 — the shipments module owns the FSM + the transactional
+//     purchase flow. Status transitions are enforced application-side
+//     (`assertTransition`) with the DB enum as a defence-in-depth
+//     backstop.
+//   - §3.5 — every purchase writes a `shipment.requested_label`
+//     outbox row in the same `$transaction`; the BullMQ consumer
+//     drains it into the carrier workflow.
+//
+// Requirement refs:
+//   - 10.1 / 10.2 — the FSM (DRAFT → RESERVED_BALANCE → REQUESTED_LABEL
+//     → LABEL_READY → IN_TRANSIT → DELIVERED) plus failure branches
+//     (EXCEPTION) and the CANCELLED terminal.
+//   - 10.3 — rollback on failure takes the reserved balance with it.
+//   - 10.4 — label bytes live in object storage keyed on `storage_key`;
+//     the row persists only the reference.
+//   - 10.6 — cancellation is available until IN_TRANSIT.
+//
+// Design decisions:
+//   - `quote_option_id` is @unique so a single `QuoteOption` can only
+//     materialise into at most one Shipment (PBT: Property 13). The
+//     FK itself arrives with the quoting module (task 20.4); until
+//     then the column lives as a plain UUID without a relation.
+//   - Address + package + cost snapshots are stored as JSONB so
+//     historical shipments survive edits / deletions of the source
+//     address-book rows (requirement 6.4 semantics).
+//   - `failure_reason` captures the final state transition reason —
+//     carrier permanent failure, user cancellation, etc.
+// ---------------------------------------------------------------------------
+
+enum ShipmentStatus {
+  DRAFT
+  RESERVED_BALANCE
+  REQUESTED_LABEL
+  LABEL_READY
+  IN_TRANSIT
+  DELIVERED
+  EXCEPTION
+  CANCELLED
+
+  @@map("shipment_status")
+}
+
+enum LabelFormat {
+  PDF
+  ZPL
+  PNG
+
+  @@map("label_format")
+}
+
+model Shipment {
+  /// UUIDv7 — time-ordered so list queries stay index-friendly.
+  id                     String         @id @default(uuid()) @db.Uuid
+
+  /// Owning account. Every tenant-scoped repository query filters
+  /// on this column; deleting the account is blocked until every
+  /// shipment under it terminates.
+  accountId              String         @map("account_id") @db.Uuid
+  account                Account        @relation(fields: [accountId], references: [id], onDelete: Restrict, onUpdate: Restrict, name: "ShipmentAccount")
+
+  /// User who requested the purchase — kept even for cancelled
+  /// shipments so audit traces stay complete.
+  userId                 String         @map("user_id") @db.Uuid
+  user                   User           @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict, name: "ShipmentUser")
+
+  /// Current FSM state. Enum enforced at the DB layer; application
+  /// layer (`shipment-fsm.ts`) enforces legal transitions.
+  status                 ShipmentStatus @default(DRAFT)
+
+  /// Foreign key to `QuoteOption` (lands with the quoting module,
+  /// task 20.4). `@unique` so at most one shipment per option
+  /// (PBT: Property 13).
+  quoteOptionId          String?        @unique @map("quote_option_id") @db.Uuid
+
+  /// Denormalized carrier code (matches the runtime adapter key).
+  /// Kept alongside `carrierCatalogId` because the code is what
+  /// every adapter dispatch keys on — resolving the catalog row
+  /// back to a code on every call would be a needless join.
+  carrierCode            String         @map("carrier_code")
+
+  /// FK to the carrier catalog row. `@@index` supports "show me
+  /// every shipment for this carrier" backoffice queries.
+  carrierCatalogId       String         @map("carrier_catalog_id") @db.Uuid
+  carrierCatalog         CarrierCatalog @relation(fields: [carrierCatalogId], references: [id], onDelete: Restrict, onUpdate: Restrict, name: "ShipmentCarrierCatalog")
+
+  /// Carrier-specific service code the adapter quoted on
+  /// (e.g. `express`, `default`).
+  serviceCode            String         @map("service_code")
+
+  /// Snapshot of the sender address. Shape matches
+  /// `NormalizedAddress` from the carriers module so adapters can
+  /// flow the row back out without a translation layer.
+  fromAddress            Json           @map("from_address")
+
+  /// Snapshot of the recipient address. Same shape as `fromAddress`.
+  toAddress              Json           @map("to_address")
+
+  /// Array of `PackageSpec` objects (weight + optional dimensions).
+  packages               Json
+
+  /// Declared value — stored as `{ amount, currency }` so recovery
+  /// from an archived row does not need a currency lookup.
+  declaredValueAmount    Decimal        @map("declared_value_amount") @db.Decimal(14, 4)
+  declaredValueCurrency  String         @map("declared_value_currency") @db.Char(3)
+
+  /// Quoted+resolved cost charged to the user (post-margin).
+  /// Stored at the same precision as the `Money` value object
+  /// (design §1.18).
+  costAmount             Decimal        @map("cost_amount") @db.Decimal(14, 4)
+  costCurrency           String         @map("cost_currency") @db.Char(3)
+
+  /// Carrier tracking number once the label is materialised. NULL
+  /// until the outbox handler completes `purchaseLabel`.
+  trackingNumber         String?        @map("tracking_number")
+
+  /// Final state reason — populated when the shipment lands in
+  /// EXCEPTION or CANCELLED. Free-form text for operator context.
+  failureReason          String?        @map("failure_reason")
+
+  createdAt              DateTime       @default(now()) @map("created_at")
+  updatedAt              DateTime       @updatedAt @map("updated_at")
+
+  label                  Label?
+
+  @@index([accountId])
+  @@index([userId])
+  @@index([status])
+  @@index([trackingNumber])
+  @@index([carrierCatalogId])
+  @@map("shipment")
+}
+
+/// Printable label + carrier reference tied to a shipment. One-to-
+/// one with `Shipment` — the `@unique` index enforces it.
+model Label {
+  id                String      @id @default(uuid()) @db.Uuid
+
+  /// The shipment this label belongs to. `@unique` — a shipment
+  /// has at most one label (requirement 10.4). Deleting the
+  /// shipment cascades the label away because the label without a
+  /// shipment is meaningless.
+  shipmentId        String      @unique @map("shipment_id") @db.Uuid
+  shipment          Shipment    @relation(fields: [shipmentId], references: [id], onDelete: Cascade, onUpdate: Restrict)
+
+  format            LabelFormat
+
+  /// Object-storage key (S3/R2) where the rendered label bytes live.
+  /// Requirement 14.6 — large blobs never land in the DB; rows
+  /// store references.
+  storageKey        String      @map("storage_key")
+
+  trackingNumber    String      @map("tracking_number")
+  carrierReference  String      @map("carrier_reference")
+
+  createdAt         DateTime    @default(now()) @map("created_at")
+
+  @@index([trackingNumber])
+  @@map("label")
+}
+
+
+// ---------------------------------------------------------------------------
+// Quoting module — Quote + QuoteOption tables (task 20.4).
+//
+// Design refs:
+//   - §3.3 — the quoting orchestrator fans out to every eligible
+//     `ICarrierAdapter`, applies `RateResolverService.resolveEffectiveRate`
+//     to each returned `CarrierQuote`, and persists the result as a
+//     parent `Quote` row plus one `QuoteOption` row per surviving
+//     option.
+//   - §2.1 — `expiresAt = createdAt + 15 min` is the canonical
+//     freshness window the shipments module enforces at purchase
+//     time via `assertNotExpired(...)`.
+//   - §1.18 — monetary values land at `Decimal(14, 4)` precision so
+//     `Money` round-trips without drift.
+//
+// Requirement refs:
+//   - 8.1 — inputs are captured on the parent row (`fromAddress`,
+//     `toAddress`, `packages`, `declaredValue`) so a later GET
+//     returns the exact lane the quote was asked for.
+//   - 8.2 / 8.3 / 8.4 — fanout is async; failed / timed-out carriers
+//     simply do not produce a `QuoteOption` row.
+//   - 8.5 — `finalPriceAmount = baseRateAmount + marginAmount` in a
+//     single currency (`baseRateCurrency == finalPriceCurrency`).
+//   - 8.6 — options stay queryable until expiry so the UI can repaint
+//     a stale list when the user returns.
+//   - 8.7 — `status` flips to `EXPIRED` lazily (the expiry helper
+//     detects it) and the shipments module's `assertNotExpired`
+//     uses `expiresAt` directly.
+//   - 10.2 — shipments link back to the exact `QuoteOption` they
+//     materialised (`shipment.quote_option_id` has a UNIQUE index so
+//     Property 13 holds).
+// ---------------------------------------------------------------------------
+
+enum QuoteStatus {
+  PENDING
+  READY
+  EXPIRED
+
+  @@map("quote_status")
+}
+
+/// A multi-carrier quote for a single lane / package set. One parent
+/// row holds the normalized input snapshot; the zero-or-more
+/// `QuoteOption` children capture each carrier/service that produced
+/// a quote. Expires 15 minutes after `createdAt`.
+model Quote {
+  /// UUIDv7 — time-ordered so list queries stay index-friendly.
+  id                    String        @id @default(uuid()) @db.Uuid
+
+  /// Owning account (tenant scope). Deleting the account is blocked
+  /// until historical quotes terminate (expired or purchased).
+  accountId             String        @map("account_id") @db.Uuid
+  account               Account       @relation(fields: [accountId], references: [id], onDelete: Restrict, onUpdate: Restrict, name: "QuoteAccount")
+
+  /// User who requested the quote. Kept even after expiry so audit
+  /// traces stay complete.
+  userId                String        @map("user_id") @db.Uuid
+  user                  User          @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict, name: "QuoteUser")
+
+  /// Snapshot of the `NormalizedAddress` shape the carriers module
+  /// defines — stored inline so historical quotes survive edits /
+  /// deletions of the source address-book rows.
+  fromAddress           Json          @map("from_address")
+
+  /// Snapshot of the recipient address. Same shape as `fromAddress`.
+  toAddress             Json          @map("to_address")
+
+  /// Array of `PackageSpec` objects (weight + optional dimensions).
+  packages              Json
+
+  /// Declared value snapshot. Stored decomposed so recovery from an
+  /// archived row does not need a currency lookup (design §1.18).
+  declaredValueAmount   Decimal       @map("declared_value_amount") @db.Decimal(14, 4)
+  declaredValueCurrency String        @map("declared_value_currency") @db.Char(3)
+
+  /// Lifecycle state. `PENDING` never lands in practice today — the
+  /// fanout runs synchronously and flips to `READY` before the
+  /// transaction commits — but the enum value is reserved for a
+  /// future async pipeline (Phase 2+).
+  status                QuoteStatus   @default(PENDING)
+
+  /// `createdAt + 15 min`. The shipment-purchase path calls
+  /// `assertNotExpired(quote, now)` which compares `expiresAt` to
+  /// `now` and flips the status to `EXPIRED` on the next read.
+  expiresAt             DateTime      @map("expires_at")
+
+  createdAt             DateTime      @default(now()) @map("created_at")
+  updatedAt             DateTime      @updatedAt @map("updated_at")
+
+  options               QuoteOption[]
+
+  @@index([accountId])
+  @@index([userId])
+  @@index([expiresAt])
+  @@index([status])
+  @@map("quote")
+}
+
+/// One carrier/service option on a `Quote`. The fanout writes one
+/// row per successful `ICarrierAdapter.quote` result; failing or
+/// timing-out carriers simply do not produce a row.
+///
+/// `(quoteId, carrierCode, serviceCode)` is unique so re-running the
+/// same fanout (idempotency-key-adjacent path) never double-writes.
+model QuoteOption {
+  /// UUIDv7.
+  id                      String   @id @default(uuid()) @db.Uuid
+
+  quoteId                 String   @map("quote_id") @db.Uuid
+  quote                   Quote    @relation(fields: [quoteId], references: [id], onDelete: Cascade, onUpdate: Restrict)
+
+  /// Matches the runtime adapter key — the same `carrier_code` the
+  /// carrier catalog publishes.
+  carrierCode             String   @map("carrier_code")
+
+  /// Carrier-specific service code (e.g. `express`, `default`).
+  serviceCode             String   @map("service_code")
+
+  /// Human-readable service name for the UI ("Estándar", "Express").
+  serviceName             String   @map("service_name")
+
+  /// Raw carrier quote before margin. Stored at `Money` precision.
+  baseRateAmount          Decimal  @map("base_rate_amount") @db.Decimal(14, 4)
+  baseRateCurrency        String   @map("base_rate_currency") @db.Char(3)
+
+  /// Margin added by `RateResolverService` (signed decimal; negative
+  /// values are permitted for promotions but validated downstream).
+  marginAmount            Decimal  @map("margin_amount") @db.Decimal(14, 4)
+
+  /// `baseRate + margin`, same currency (enforced by
+  /// `applyMargin` at write time).
+  finalPriceAmount        Decimal  @map("final_price_amount") @db.Decimal(14, 4)
+  finalPriceCurrency      String   @map("final_price_currency") @db.Char(3)
+
+  /// `EffectiveRateBasis` string the resolver stamped onto this
+  /// quote (`USER_OVERRIDE`, `GROUP_OVERRIDE`, `ACCOUNT_OVERRIDE`,
+  /// `POLICY_DEFAULT`, `ROLE`). Recorded so the UI can answer "why
+  /// this price?" without replaying the walk.
+  effectiveRateBasis      String   @map("effective_rate_basis")
+
+  estimatedTransitDaysMin Int      @map("estimated_transit_days_min")
+  estimatedTransitDaysMax Int      @map("estimated_transit_days_max")
+
+  /// Free-form carrier metadata (rate-row id, zones, weight used).
+  meta                    Json?
+
+  createdAt               DateTime @default(now()) @map("created_at")
+
+  @@unique([quoteId, carrierCode, serviceCode])
+  @@index([quoteId])
+  @@map("quote_option")
+}

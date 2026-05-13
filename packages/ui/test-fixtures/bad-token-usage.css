@@ -1,0 +1,17 @@
+/*
+ * Fixture file for the lint-tokens contract test.
+ *
+ * This file is intentionally NOT under packages/ui/src/ — it lives in
+ * test-fixtures/ so the default `pnpm lint:tokens` scan skips it. The
+ * contract test invokes the script with `--include-fixtures` (or by
+ * passing this directory explicitly) to verify the lint script catches
+ * raw hex and raw px values.
+ *
+ * DO NOT remove the violations below. They are the assertions.
+ */
+
+.fixture {
+  color: #123456;
+  border: 1px solid #abcdef;
+  padding: 16px;
+}

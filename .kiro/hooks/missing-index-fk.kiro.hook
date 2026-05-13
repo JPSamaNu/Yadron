@@ -1,0 +1,16 @@
+{
+  "enabled": true,
+  "name": "Missing Index on Foreign Key",
+  "description": "When the Prisma schema is edited, verify that every @relation FK has a matching @@index to prevent slow queries on joins.",
+  "version": "1",
+  "when": {
+    "type": "fileEdited",
+    "patterns": [
+      "apps/api/prisma/schema.prisma"
+    ]
+  },
+  "then": {
+    "type": "askAgent",
+    "prompt": "Check the edited Prisma schema file. For every @relation field, verify there is a corresponding @@index on the foreign key column. If any FK is missing an index, list them and suggest adding the index."
+  }
+}

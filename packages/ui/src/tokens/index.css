@@ -1,0 +1,293 @@
+/**
+ * Yadron design tokens — CSS custom property emission.
+ *
+ * Three layers (design §6.8):
+ *   1. Global tokens — raw palette + scales on :root (theme-agnostic).
+ *   2. Alias tokens — semantic roles, overridden by [data-theme="dark"].
+ *   3. Component tokens — per-component overrides (scaffolded; filled by task 11.4+).
+ *
+ * Brand anchor: --color-primary-500 = #F25A1C (Yadron Persimmon, design §6.2).
+ *
+ * This file is authored by hand and kept in lockstep with the sibling .ts
+ * modules. Task 11.2 will add a linter that forbids raw hex / px OUTSIDE this
+ * file.
+ */
+
+/* Self-hosted web fonts (task 11.6). Must come first so @font-face rules are
+ * registered before any component styles resolve --font-family-* tokens. */
+@import './fonts.css';
+
+/* ─────────────────── 1. GLOBAL TOKENS (theme-agnostic) ────────────────────── */
+
+:root {
+  /* Primary — Yadron Persimmon */
+  --color-primary-50: #FFF4ED;
+  --color-primary-100: #FFE6D5;
+  --color-primary-200: #FFC9AA;
+  --color-primary-300: #FFA273;
+  --color-primary-400: #FF7A3B;
+  --color-primary-500: #F25A1C; /* brand anchor */
+  --color-primary-600: #D94812;
+  --color-primary-700: #B43711;
+  --color-primary-800: #8F2B14;
+  --color-primary-900: #6E2412;
+
+  /* Neutrals — warm gray to pair with Persimmon */
+  --color-neutral-0: #FFFFFF;
+  --color-neutral-50: #FAF7F5;
+  --color-neutral-100: #F2EDE9;
+  --color-neutral-200: #E5DDD6;
+  --color-neutral-300: #CFC4BA;
+  --color-neutral-400: #A99C91;
+  --color-neutral-500: #7D7167;
+  --color-neutral-600: #5A5048;
+  --color-neutral-700: #3F3832;
+  --color-neutral-800: #262220;
+  --color-neutral-900: #14110F;
+
+  /* Success */
+  --color-success-50: #F0FDF4;
+  --color-success-100: #DCFCE7;
+  --color-success-200: #BBF7D0;
+  --color-success-300: #86EFAC;
+  --color-success-400: #4ADE80;
+  --color-success-500: #16A34A;
+  --color-success-600: #15803D;
+  --color-success-700: #166534;
+  --color-success-800: #14532D;
+  --color-success-900: #052E16;
+
+  /* Warning */
+  --color-warning-50: #FFFBEB;
+  --color-warning-100: #FEF3C7;
+  --color-warning-200: #FDE68A;
+  --color-warning-300: #FCD34D;
+  --color-warning-400: #FBBF24;
+  --color-warning-500: #D97706;
+  --color-warning-600: #B45309;
+  --color-warning-700: #92400E;
+  --color-warning-800: #78350F;
+  --color-warning-900: #451A03;
+
+  /* Error */
+  --color-error-50: #FEF2F2;
+  --color-error-100: #FEE2E2;
+  --color-error-200: #FECACA;
+  --color-error-300: #FCA5A5;
+  --color-error-400: #F87171;
+  --color-error-500: #DC2626;
+  --color-error-600: #B91C1C;
+  --color-error-700: #991B1B;
+  --color-error-800: #7F1D1D;
+  --color-error-900: #450A0A;
+
+  /* Info */
+  --color-info-50: #F0F9FF;
+  --color-info-100: #E0F2FE;
+  --color-info-200: #BAE6FD;
+  --color-info-300: #7DD3FC;
+  --color-info-400: #38BDF8;
+  --color-info-500: #0369A1;
+  --color-info-600: #075985;
+  --color-info-700: #0C4A6E;
+  --color-info-800: #0B3C5D;
+  --color-info-900: #082F49;
+
+  /* ── Typography ── */
+  --font-family-sans:
+    'Inter', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial,
+    sans-serif;
+  --font-family-mono:
+    'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, 'Courier New', monospace;
+
+  --font-size-xs: 0.6875rem; /* 11px */
+  --font-size-sm: 0.8125rem; /* 13px */
+  --font-size-base: 0.875rem; /* 14px */
+  --font-size-md: 1rem; /* 16px */
+  --font-size-lg: 1.125rem; /* 18px */
+  --font-size-xl: 1.375rem; /* 22px */
+  --font-size-2xl: 1.75rem; /* 28px */
+  --font-size-3xl: 2.25rem; /* 36px */
+  --font-size-4xl: 2.75rem; /* 44px */
+
+  --font-weight-regular: 400;
+  --font-weight-medium: 500;
+  --font-weight-semibold: 600;
+  --font-weight-bold: 700;
+
+  --line-height-tight: 1.15;
+  --line-height-snug: 1.35;
+  --line-height-normal: 1.5;
+  --line-height-relaxed: 1.7;
+
+  --letter-spacing-tight: -0.01em;
+  --letter-spacing-base: 0em;
+  --letter-spacing-wide: 0.02em;
+
+  /* ── Spacing (4px base) ── */
+  --space-0: 0;
+  --space-1: 0.25rem; /* 4px */
+  --space-2: 0.5rem; /* 8px */
+  --space-3: 0.75rem; /* 12px */
+  --space-4: 1rem; /* 16px — component default padding */
+  --space-5: 1.25rem; /* 20px */
+  --space-6: 1.5rem; /* 24px */
+  --space-8: 2rem; /* 32px */
+  --space-10: 2.5rem; /* 40px */
+  --space-12: 3rem; /* 48px */
+  --space-16: 4rem; /* 64px */
+  --space-20: 5rem; /* 80px */
+  --space-24: 6rem; /* 96px */
+  --space-32: 8rem; /* 128px */
+
+  /* ── Radius ── */
+  --radius-none: 0;
+  --radius-sm: 0.125rem; /* 2px */
+  --radius-md: 0.25rem; /* 4px */
+  --radius-lg: 0.5rem; /* 8px */
+  --radius-xl: 0.75rem; /* 12px */
+  --radius-2xl: 1rem; /* 16px */
+  --radius-full: 9999px;
+
+  /* ── Elevation / shadows ── */
+  --shadow-none: none;
+  --shadow-xs: 0 1px 2px rgba(20, 17, 15, 0.04);
+  --shadow-sm:
+    0 2px 4px rgba(20, 17, 15, 0.06), 0 1px 2px rgba(20, 17, 15, 0.04);
+  --shadow-md:
+    0 4px 8px rgba(20, 17, 15, 0.08), 0 2px 4px rgba(20, 17, 15, 0.04);
+  --shadow-lg:
+    0 12px 24px rgba(20, 17, 15, 0.10), 0 4px 8px rgba(20, 17, 15, 0.06);
+  --shadow-xl:
+    0 20px 40px rgba(20, 17, 15, 0.12), 0 8px 16px rgba(20, 17, 15, 0.08);
+  --shadow-2xl:
+    0 32px 64px rgba(20, 17, 15, 0.18), 0 12px 24px rgba(20, 17, 15, 0.10);
+
+  /* ── Motion ── */
+  --motion-duration-instant: 0ms;
+  --motion-duration-fast: 120ms;
+  --motion-duration-base: 200ms;
+  --motion-duration-slow: 320ms;
+
+  --motion-ease-standard: cubic-bezier(0.16, 1, 0.3, 1);
+  --motion-ease-enter: cubic-bezier(0, 0, 0.2, 1);
+  --motion-ease-exit: cubic-bezier(0.4, 0, 1, 1);
+  --motion-ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+
+  /* ──────────────────── 2. ALIAS TOKENS (light — default) ───────────────── */
+
+  /* Surfaces */
+  --color-surface-base: var(--color-neutral-0);
+  --color-surface-subtle: var(--color-neutral-50);
+  --color-surface-muted: var(--color-neutral-100);
+  --color-surface-inverse: var(--color-neutral-900);
+
+  /* Text */
+  --color-text-primary: var(--color-neutral-900);
+  --color-text-muted: var(--color-neutral-500);
+  --color-text-on-brand: var(--color-neutral-0);
+  --color-text-on-inverse: var(--color-neutral-0);
+
+  /* Borders */
+  --color-border-subtle: var(--color-neutral-200);
+  --color-border-strong: var(--color-neutral-300);
+
+  /* Action */
+  --color-action-primary-bg: var(--color-primary-500);
+  --color-action-primary-bg-hover: var(--color-primary-600);
+  --color-action-primary-bg-active: var(--color-primary-700);
+  --color-action-primary-text: var(--color-neutral-0);
+  --color-action-destructive-bg: var(--color-error-500);
+  --color-action-destructive-bg-hover: var(--color-error-600);
+  --color-action-destructive-text: var(--color-neutral-0);
+
+  /* Feedback */
+  --color-feedback-success-bg: var(--color-success-100);
+  --color-feedback-success-fg: var(--color-success-500);
+  --color-feedback-warning-bg: var(--color-warning-100);
+  --color-feedback-warning-fg: var(--color-warning-500);
+  --color-feedback-error-bg: var(--color-error-100);
+  --color-feedback-error-fg: var(--color-error-500);
+  --color-feedback-info-bg: var(--color-info-100);
+  --color-feedback-info-fg: var(--color-info-500);
+
+  /* Focus */
+  --color-focus-ring: var(--color-primary-500);
+}
+
+/* ────────────────── 2b. ALIAS TOKENS (dark — opt-in) ──────────────────────── */
+
+[data-theme='dark'] {
+  /* Surfaces */
+  --color-surface-base: var(--color-neutral-900);
+  --color-surface-subtle: var(--color-neutral-800);
+  --color-surface-muted: var(--color-neutral-700);
+  --color-surface-inverse: var(--color-neutral-0);
+
+  /* Text */
+  --color-text-primary: var(--color-neutral-50);
+  --color-text-muted: var(--color-neutral-300);
+  --color-text-on-brand: var(--color-neutral-0);
+  --color-text-on-inverse: var(--color-neutral-900);
+
+  /* Borders */
+  --color-border-subtle: var(--color-neutral-700);
+  --color-border-strong: var(--color-neutral-600);
+
+  /* Action — primary shifts to 400 for AA contrast on dark surfaces (design §6.2) */
+  --color-action-primary-bg: var(--color-primary-400);
+  --color-action-primary-bg-hover: var(--color-primary-300);
+  --color-action-primary-bg-active: var(--color-primary-500);
+  --color-action-primary-text: var(--color-neutral-900);
+  --color-action-destructive-bg: var(--color-error-500);
+  --color-action-destructive-bg-hover: var(--color-error-400);
+  --color-action-destructive-text: var(--color-neutral-0);
+
+  /* Feedback — flip to deep bg + lighter fg */
+  --color-feedback-success-bg: var(--color-success-900);
+  --color-feedback-success-fg: var(--color-success-400);
+  --color-feedback-warning-bg: var(--color-warning-900);
+  --color-feedback-warning-fg: var(--color-warning-400);
+  --color-feedback-error-bg: var(--color-error-900);
+  --color-feedback-error-fg: var(--color-error-400);
+  --color-feedback-info-bg: var(--color-info-900);
+  --color-feedback-info-fg: var(--color-info-400);
+
+  /* Focus */
+  --color-focus-ring: var(--color-primary-400);
+}
+
+/* ─────────── 3. COMPONENT TOKENS (scaffolded; filled by task 11.4+) ───────── */
+
+:root {
+  /* Button — primary */
+  --button-primary-bg: var(--color-action-primary-bg);
+  --button-primary-bg-hover: var(--color-action-primary-bg-hover);
+  --button-primary-bg-active: var(--color-action-primary-bg-active);
+  --button-primary-text: var(--color-action-primary-text);
+  --button-primary-radius: var(--radius-md);
+
+  /* Input — base */
+  --input-bg: var(--color-surface-base);
+  --input-border: var(--color-border-subtle);
+  --input-border-focus: var(--color-focus-ring);
+  --input-text: var(--color-text-primary);
+  --input-placeholder: var(--color-text-muted);
+  --input-radius: var(--radius-md);
+
+  /* Card — base */
+  --card-bg: var(--color-surface-base);
+  --card-border: var(--color-border-subtle);
+  --card-radius: var(--radius-lg);
+  --card-shadow: var(--shadow-xs);
+}
+
+/* ───────────────────── Reduced motion (accessibility) ─────────────────────── */
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --motion-duration-fast: 0ms;
+    --motion-duration-base: 0ms;
+    --motion-duration-slow: 0ms;
+  }
+}

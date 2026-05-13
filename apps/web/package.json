@@ -1,0 +1,43 @@
+{
+  "name": "@yadron/web",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Yadron frontend — Vue 3 + Vite SPA.",
+  "license": "UNLICENSED",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vue-tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "lint": "eslint src",
+    "typecheck": "vue-tsc --noEmit",
+    "test": "vitest run --passWithNoTests",
+    "test:watch": "vitest",
+    "generate:client": "node scripts/generate-openapi-client.mjs",
+    "clean": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\""
+  },
+  "dependencies": {
+    "@intlify/core-base": "9.14.1",
+    "pinia": "2.2.6",
+    "vue": "3.5.12",
+    "vue-i18n": "9.14.1",
+    "vue-router": "4.4.5"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-vue": "5.1.4",
+    "@vue/test-utils": "2.4.6",
+    "@yadron/config": "workspace:*",
+    "@typescript-eslint/eslint-plugin": "8.13.0",
+    "@typescript-eslint/parser": "8.13.0",
+    "eslint": "9.14.0",
+    "eslint-plugin-boundaries": "4.2.2",
+    "eslint-plugin-vue": "9.31.0",
+    "jsdom": "25.0.1",
+    "openapi-typescript-codegen": "0.29.0",
+    "vue-eslint-parser": "9.4.3",
+    "typescript": "5.6.3",
+    "vite": "5.4.10",
+    "vitest": "2.1.4",
+    "vue-tsc": "2.1.10"
+  }
+}

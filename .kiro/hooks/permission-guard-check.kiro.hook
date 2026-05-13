@@ -1,0 +1,17 @@
+{
+  "enabled": true,
+  "name": "Permission guard check",
+  "description": "When a controller file is edited, verify every @Get/@Post/@Put/@Patch/@Delete handler has a @RequirePermission decorator.",
+  "version": "1",
+  "when": {
+    "type": "fileEdited",
+    "patterns": [
+      "apps/api/src/modules/**/controllers/*.controller.ts",
+      "apps/api/src/**/controllers/*.controller.ts"
+    ]
+  },
+  "then": {
+    "type": "askAgent",
+    "prompt": "This controller was edited. Verify every @Get/@Post/@Put/@Patch/@Delete handler has @RequirePermission(code) decorator per .kiro/steering/permission-system-primer.md. If missing, suggest the correct permission code from the catalog at apps/api/src/modules/permissions/domain/permission-catalog.ts."
+  }
+}

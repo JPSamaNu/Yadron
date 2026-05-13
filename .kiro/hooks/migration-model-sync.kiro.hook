@@ -1,0 +1,16 @@
+{
+  "enabled": true,
+  "name": "Migration-model sync",
+  "description": "When a new Prisma migration is created, remind to update schema.prisma and regenerate the client.",
+  "version": "1",
+  "when": {
+    "type": "fileCreated",
+    "patterns": [
+      "apps/api/prisma/migrations/*/migration.sql"
+    ]
+  },
+  "then": {
+    "type": "askAgent",
+    "prompt": "A new migration was added. Verify schema.prisma matches the migration SQL, then run `pnpm -C apps/api prisma:generate` to regenerate the Prisma client. Also update any affected repositories and DTOs."
+  }
+}

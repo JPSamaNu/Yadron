@@ -1,0 +1,55 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# Root .dockerignore — used when building from repo root context
+# (docker compose up / docker build -f apps/<app>/Dockerfile .)
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Dependencies (installed fresh in container)
+**/node_modules/
+.pnpm-store/
+
+# Build output (rebuilt in container)
+**/dist/
+**/build/
+**/coverage/
+
+# Test artifacts
+**/*.lcov
+**/.nyc_output/
+
+# Environment files (secrets injected at runtime)
+**/.env
+**/.env.*
+!**/.env.example
+
+# IDE / editor
+.vscode/
+.idea/
+**/*.swp
+**/*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Turborepo cache
+.turbo/
+
+# Git
+.git/
+.gitignore
+
+# Logs
+**/*.log
+
+# TypeScript build info
+**/*.tsbuildinfo
+
+# Ops deploy configs (not needed in build)
+ops/fly/
+ops/migrations/
+
+# Kiro specs (not needed in container)
+.kiro/
+
+# Husky hooks
+.husky/

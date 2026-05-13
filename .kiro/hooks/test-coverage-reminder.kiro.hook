@@ -1,0 +1,19 @@
+{
+  "enabled": true,
+  "name": "Test Coverage Reminder",
+  "description": "When source files are edited (not test files), remind the developer to add or update corresponding test files.",
+  "version": "1",
+  "when": {
+    "type": "fileEdited",
+    "patterns": [
+      "apps/**/*.ts",
+      "apps/**/*.vue",
+      "packages/**/*.ts",
+      "packages/**/*.vue"
+    ]
+  },
+  "then": {
+    "type": "askAgent",
+    "prompt": "A source file was modified. If this file is NOT a test file (not in __tests__/, tests/, or named *.spec.ts), check whether a corresponding test file exists. If not, suggest creating one following the project's testing standards (co-located *.spec.ts for unit tests)."
+  }
+}

@@ -1,0 +1,280 @@
+// Prisma schema for the Yadron API (task 3.1 baseline).
+//
+// The models themselves land in later tasks (3.2 country/currency/locale,
+// 3.3 account + ltree, 3.4 users + refresh tokens, 3.5 permissions, 3.6
+// audit log, 3.7 outbox). This file ships the datasource + generator so
+// `pnpm prisma generate` succeeds against the checked-in schema and the
+// migration directory exists.
+//
+// Design refs: §1.4 (PostgreSQL 16), §1.5 (Prisma + raw SQL escape hatch),
+// §2.2 (shared DB multi-tenancy).
+
+generator client {
+  provider        = "prisma-client-js"
+  binaryTargets   = ["native"]
+  previewFeatures = ["postgresqlExtensions"]
+}
+
+datasource db {
+  provider   = "postgresql"
+  url        = env("DATABASE_URL")
+  extensions = [ltree, pg_trgm, citext]
+}
+
+// ---------------------------------------------------------------------------
+// Marker model so `prisma generate` produces a client at this phase.
+//
+// The real domain models land in tasks 3.2–3.7. `ReadinessMarker` is a
+// deliberate single-row placeholder used by the eventual `/readyz`
+// probe (task 2.x follow-up) to confirm that a round-trip read against
+// Postgres succeeds. Keeping it here means `PrismaClient` exposes a
+// typed surface today and the probe hookup later is a one-liner.
+// ---------------------------------------------------------------------------
+model ReadinessMarker {
+  id        Int      @id @default(autoincrement())
+  checkedAt DateTime @default(now()) @map("checked_at")
+
+  @@map("readiness_marker")
+}
+
+// ---------------------------------------------------------------------------
+// Internationalization catalogs (task 3.2, design §2.1, §1.17).
+//
+// Requirement 27.4 — `Country`, `Currency`, and `Locale` seed the i18n layer.
+// Only MX / MXN / es-MX are populated at Phase 1 (task 3.8 seed script);
+// adding US / CO / BR in Phase 8 is a data-only change because every
+// per-country nuance lives in `Country.taxProfileSchema` (`jsonb`).
+//
+// Requirement 27.5 — the per-country tax profile schema is stored as
+// `jsonb` so future countries are added without migrations.
+//
+// Design §1.17 — backend error codes are enums; user-facing i18n happens
+// on the frontend. These tables only carry the catalog keys + metadata
+// every caller needs to format money, dates, and tax-profile forms.
+// ---------------------------------------------------------------------------
+
+/// A sovereign country (ISO-3166-1 alpha-2). Seeded per-market — today MX
+/// only; US/CO/BR expand in Phase 8.
+model Country {
+  /// ISO-3166-1 alpha-2 code (e.g. `MX`). Primary key so FK references
+  /// across the schema are stable and human-readable.
+  code                 String     @id @db.Char(2)
+  /// Display name in English (frontend maps to localized labels).
+  name                 String
+  /// ISO-4217 currency used as the default for accounts registered in
+  /// this country. FK to `Currency.code`.
+  defaultCurrencyCode  String     @map("default_currency_code") @db.Char(3)
+  /// BCP-47 locale used as the default for users registered in this
+  /// country. FK to `Locale.code`.
+  defaultLocale        String     @map("default_locale")
+  /// JSON Schema that describes every required + optional field for a
+  /// fiscal profile in this country (requirement 27.5). MX schema
+  /// requires `rfc`, `razonSocial`, `regimenFiscal`, `codigoPostal`.
+  taxProfileSchema     Json       @map("tax_profile_schema")
+  /// Phone country calling code (e.g. `+52` for MX). Optional so
+  /// non-phone-enabled countries don't require a value.
+  phonePrefix          String?    @map("phone_prefix")
+  /// Whether the country is currently exposed in the UI. Lets us
+  /// pre-seed Phase 8 countries disabled and flip them on with a
+  /// config change rather than a migration.
+  isActive             Boolean    @default(true) @map("is_active")
+  createdAt            DateTime   @default(now()) @map("created_at")
+  updatedAt            DateTime   @updatedAt @map("updated_at")
+
+  defaultCurrency      Currency   @relation(fields: [defaultCurrencyCode], references: [code], onDelete: Restrict, onUpdate: Restrict)
+  defaultLocaleRef     Locale     @relation(fields: [defaultLocale], references: [code], onDelete: Restrict, onUpdate: Restrict)
+  accounts             Account[]  @relation("AccountCountry")
+
+  @@index([isActive])
+  @@map("country")
+}
+
+/// ISO-4217 currency. Seeded with every currency the platform is
+/// expected to handle end-to-end (today MXN; USD/COP/BRL land with
+/// their countries in Phase 8).
+model Currency {
+  /// ISO-4217 alpha-3 code (e.g. `MXN`). Three uppercase letters.
+  code             String    @id @db.Char(3)
+  /// Display name in English.
+  name             String
+  /// Conventional currency symbol for UI rendering (`$`, `USD$`, etc.).
+  symbol           String
+  /// Number of minor units per major unit. 2 for MXN/USD/COP, 0 for
+  /// JPY. The `Money` value object (task 4.1) uses this via an
+  /// in-memory lookup so wire-level decimal strings are formatted
+  /// correctly without chasing per-currency edge cases.
+  minorUnitsScale  Int       @default(2) @map("minor_units_scale")
+  /// Whether the currency is currently exposed in the UI.
+  isActive         Boolean   @default(true) @map("is_active")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+
+  countries        Country[]
+  accounts         Account[]  @relation("AccountCurrency")
+
+  @@index([isActive])
+  @@map("currency")
+}
+
+/// BCP-47 locale (e.g. `es-MX`, `en-US`, `pt-BR`). Ships today with
+/// `es-MX`; additional locales are added as data in Phase 8.
+model Locale {
+  /// BCP-47 identifier.
+  code       String    @id
+  /// Display name in its own language (the convention in the ICU
+  /// locale registry — `Español (México)` for `es-MX`).
+  label      String
+  /// Fallback locale used when a translation is missing. `es-MX`
+  /// naturally falls back to `en-US` for UI strings the MX pack
+  /// does not yet cover.
+  fallback   String?
+  isActive   Boolean   @default(true) @map("is_active")
+  createdAt  DateTime  @default(now()) @map("created_at")
+  updatedAt  DateTime  @updatedAt @map("updated_at")
+
+  countries  Country[]
+
+  @@index([isActive])
+  @@map("locale")
+}
+
+
+// ---------------------------------------------------------------------------
+// Account hierarchy (task 3.3, design §2.1, §2.3).
+//
+// Requirement 2.1 — hierarchy is modeled with PostgreSQL `ltree` + a
+// nullable `parent_account_id`. Requirement 2.2 — `depth` mirrors
+// `nlevel(path)` and the full `path` is the chain from the tenant
+// root down to this account. Requirement 2.11 — the first segment of
+// `path` is always the tenant-root id (enforced by DB check constraint
+// below).
+//
+// Prisma's native type system doesn't model `ltree` natively, so we keep
+// the column as `Unsupported("ltree")` (read through raw SQL / typed
+// raw-query helpers). The `path`-related SQL (GiST index, check
+// constraint, trigger for `depth`) is emitted as a follow-up migration
+// because Prisma cannot synthesize `ltree`-specific DDL from the schema
+// file alone — that follow-up migration ships alongside this model.
+//
+// Fields:
+//   - `path`             — `ltree` of this account from root to self.
+//   - `parentAccountId`  — FK to this table (null for roots). Kept
+//                          alongside `path` for intuitive queries and
+//                          RDBMS FK integrity, as design §2.3 describes.
+//   - `depth`            — denormalized `nlevel(path)`. Maintained by
+//                          application code + trigger.
+//   - `tenantRootId`     — denormalized FK to the root of the tenant
+//                          subtree. Lets cross-tenant checks stay
+//                          O(1) without walking `ltree`.
+//   - `taxDataSharingPolicy` — per-edge policy for tax-profile
+//                          inheritance (Q2 in design §0.1). `SHARE_DOWN`
+//                          means descendants may resolve this account's
+//                          tax profile; `ISOLATE` blocks resolution
+//                          through this account.
+//   - `billingModality`  — `PREPAID` (hard zero stop) vs `CREDIT`
+//                          (stop at `-credit_limit`).
+//   - `creditLimit`      — nullable; required when modality is CREDIT,
+//                          enforced at the application layer.
+//   - `invoiceFrequency` — per-account CFDI cadence with inheritance
+//                          (task 51.1). `OFF` disables issuance entirely.
+// ---------------------------------------------------------------------------
+
+enum TaxDataSharingPolicy {
+  SHARE_DOWN
+  ISOLATE
+
+  @@map("tax_data_sharing_policy")
+}
+
+enum BillingModality {
+  PREPAID
+  CREDIT
+
+  @@map("billing_modality")
+}
+
+enum InvoiceFrequency {
+  PER_SHIPMENT
+  DAILY
+  WEEKLY
+  MONTHLY
+  OFF
+
+  @@map("invoice_frequency")
+}
+
+model Account {
+  /// UUIDv7 — time-ordered so child inserts interleave well with the
+  /// parent's ltree tail and keep the GiST index locality-friendly.
+  id                     String               @id @default(uuid()) @db.Uuid
+
+  /// ltree from the tenant root down to this account. The first label
+  /// is always the tenant-root id (enforced by a check constraint that
+  /// the migration below attaches; Prisma has no schema-level analog).
+  /// We type it as `Unsupported("ltree")` so Prisma ignores it for
+  /// type generation — reads/writes go through the repository helpers
+  /// in `src/modules/accounts/repositories/*` once task 15.x lands.
+  path                   Unsupported("ltree")
+
+  /// Denormalized `nlevel(path)`. Maintained by a DB trigger set up in
+  /// the follow-up migration; queries can filter on it without a
+  /// functional expression.
+  depth                  Int
+
+  /// FK to the parent account. `null` iff this row is a tenant root.
+  /// `onDelete: Restrict` — deleting a parent that still has children
+  /// should fail loudly; moving a subtree is a supervised
+  /// transactional operation, not a cascade.
+  parentAccountId        String?              @map("parent_account_id") @db.Uuid
+  parentAccount          Account?             @relation("AccountHierarchy", fields: [parentAccountId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  childAccounts          Account[]            @relation("AccountHierarchy")
+
+  /// FK to the tenant root. For roots this equals `id`. Denormalized
+  /// so `WHERE tenant_root_id = $root` stays trivially indexable even
+  /// when `ltree` is being rewritten.
+  tenantRootId           String               @map("tenant_root_id") @db.Uuid
+
+  /// Display name (human-facing). Not unique — tenants can have two
+  /// sub-accounts with the same label, disambiguated by `id`.
+  name                   String
+
+  /// Per-edge policy for tax-profile inheritance.
+  taxDataSharingPolicy   TaxDataSharingPolicy @default(ISOLATE) @map("tax_data_sharing_policy")
+
+  /// PREPAID vs CREDIT billing modality (requirement 12.3/12.4).
+  billingModality        BillingModality      @default(PREPAID) @map("billing_modality")
+
+  /// Maximum negative balance tolerated for CREDIT accounts. Stored
+  /// as `Decimal(14,4)` to match the `Money` amount precision
+  /// contract (design §1.18). NULL means "no explicit limit" — the
+  /// application treats that as zero.
+  creditLimit            Decimal?             @map("credit_limit") @db.Decimal(14, 4)
+
+  /// Default ISO-4217 currency used for balances, movements, and
+  /// quotes when the request doesn't force a specific one.
+  defaultCurrencyCode    String               @map("default_currency_code") @db.Char(3)
+  defaultCurrency        Currency             @relation(fields: [defaultCurrencyCode], references: [code], onDelete: Restrict, onUpdate: Restrict, name: "AccountCurrency")
+
+  /// ISO-3166-1 alpha-2 country this account is registered in.
+  countryCode            String               @map("country_code") @db.Char(2)
+  country                Country              @relation(fields: [countryCode], references: [code], onDelete: Restrict, onUpdate: Restrict, name: "AccountCountry")
+
+  /// Per-account CFDI issuance cadence (task 51.1). Default OFF so
+  /// issuance is opt-in — avoids accidental stamping on sub-accounts
+  /// without tax data.
+  invoiceFrequency       InvoiceFrequency     @default(OFF) @map("invoice_frequency")
+
+  /// Soft-delete style disable flag. `disabledAt IS NOT NULL` blocks
+  /// authentication for users under this account without cascading a
+  /// schema change through ltree.
+  disabledAt             DateTime?            @map("disabled_at")
+
+  createdAt              DateTime             @default(now()) @map("created_at")
+  updatedAt              DateTime             @updatedAt @map("updated_at")
+
+  @@index([parentAccountId])
+  @@index([tenantRootId])
+  @@index([countryCode])
+  @@index([defaultCurrencyCode])
+  @@map("account")
+}

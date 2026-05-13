@@ -1,0 +1,12 @@
+# Security headers for Cloudflare Pages
+# Design refs: §1.7 (Auth token strategy), §8.1 (security-baseline.md)
+# Requirements: 23.9 (OWASP security headers)
+# https://developers.cloudflare.com/pages/configuration/headers/
+
+/*
+  X-Frame-Options: DENY
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=()
+  X-XSS-Protection: 0
+  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self'; connect-src 'self' https://*.yadron.mx; frame-ancestors 'none'; base-uri 'self'; form-action 'self'

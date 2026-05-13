@@ -1,0 +1,42 @@
+{
+  "name": "@yadron/config",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Shared tooling configuration for the Yadron monorepo: tsconfig base, ESLint base + custom rules, Prettier config.",
+  "license": "UNLICENSED",
+  "exports": {
+    "./tsconfig.base.json": "./tsconfig.base.json",
+    "./eslint.base.cjs": "./eslint.base.cjs",
+    "./eslint-plugin-yadron.cjs": "./eslint-plugin-yadron.cjs",
+    "./prettier.config.cjs": "./prettier.config.cjs",
+    "./eslint-rules/no-direct-env.cjs": "./eslint-rules/no-direct-env.cjs",
+    "./eslint-rules/no-hardcoded-strings.cjs": "./eslint-rules/no-hardcoded-strings.cjs",
+    "./eslint-rules/prefer-prisma-include.cjs": "./eslint-rules/prefer-prisma-include.cjs"
+  },
+  "files": [
+    "tsconfig.base.json",
+    "eslint.base.cjs",
+    "eslint-plugin-yadron.cjs",
+    "prettier.config.cjs",
+    "eslint-rules"
+  ],
+  "scripts": {
+    "build": "echo 'config package — no build step needed'",
+    "lint": "echo 'config package — no lint step'",
+    "typecheck": "echo 'config package — no types to check'",
+    "test": "vitest run --passWithNoTests",
+    "test:watch": "vitest",
+    "clean": "echo 'config package — nothing to clean'"
+  },
+  "devDependencies": {
+    "@types/node": "20.16.11",
+    "@typescript-eslint/eslint-plugin": "8.13.0",
+    "@typescript-eslint/parser": "8.13.0",
+    "@vitest/coverage-v8": "2.1.4",
+    "eslint": "9.14.0",
+    "eslint-plugin-boundaries": "4.2.2",
+    "prettier": "3.3.3",
+    "typescript": "5.6.3",
+    "vitest": "2.1.4"
+  }
+}
